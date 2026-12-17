@@ -73,6 +73,11 @@ export function loadGames(dir: string): GameMeta[] {
     }));
 }
 
+/** Raw `meta/characters.csv` rows (champion validation fallback; see champions.ts). */
+export function loadCharacterRows(dir: string): Record<string, string>[] {
+  return readCsv(dir, 'meta/characters.csv');
+}
+
 export function loadRosters(dir: string): RosterRow[] {
   return readCsv(dir, 'meta/rosters.csv')
     .filter((r) => r.title === 'lol')
@@ -98,12 +103,30 @@ interface RawEvent {
   revertedEventId?: string;
 }
 
+export interface FeedReadOptions {
+  /**
+   * Stop reading right after the `series-ended-game` of this game id in this session. Used by blind
+   * mode: everything after the verified end of the last prerequisite game (including the target
+   * game's draft, which arrives before its `series-started-game`) is never decoded or returned.
+   */
+  stopAfterGameEnd?: { session: number; gameId: string };
+}
+
+export interface FeedRead {
+  events: FeedEvent[];
+  /** True when `stopAfterGameEnd` was given and the boundary was found. */
+  stoppedAtBoundary: boolean;
+}
+
 /** Streams one series feed and returns only the events the draft parser needs, in source order. */
-export async function readFeedEvents(dir: string, relFile: string): Promise<FeedEvent[]> {
-  const input = fs.createReadStream(path.join(dir, relFile)).pipe(zlib.createZstdDecompress());
+export async function readFeedEvents(dir: string, relFile: string, options: FeedReadOptions = {}): Promise<FeedRead> {
+  const stream = fs.createReadStream(path.join(dir, relFile));
+  const input = stream.pipe(zlib.createZstdDecompress());
   const lines = readline.createInterface({ input, crlfDelay: Infinity });
   const out: FeedEvent[] = [];
+  const stop = options.stopAfterGameEnd;
   let session = 0;
+  let stopped = false;
   for await (const line of lines) {
     if (!line) continue;
     const env = JSON.parse(line) as { occurredAt: string; sequenceNumber: number; events: RawEvent[] };
@@ -129,7 +152,14 @@ export async function readFeedEvents(dir: string, relFile: string): Promise<Feed
         draftSequence: game?.draftActions?.[0]?.sequenceNumber,
         revertedEventId: ev.revertedEventId,
       });
+      if (stop && ev.type === 'series-ended-game' && Math.max(session, 1) === stop.session && ev.target?.id === stop.gameId) {
+        stopped = true;
+        break;
+      }
     }
+    if (stopped) break;
   }
-  return out;
+  lines.close();
+  stream.destroy();
+  return { events: out, stoppedAtBoundary: stopped };
 }

@@ -165,6 +165,7 @@ export function draft(spec: GameSpec, players: Record<string, string> = {}): Gam
     teams: [{ ...spec.blue, side: 'blue' }, { ...spec.red, side: 'red' }],
     actions,
     status: 'ok',
+    sideCheck: 'agree',
     issues: [],
   };
 }

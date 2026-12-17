@@ -44,6 +44,7 @@ export function evaluateBeforeDraft(plan: Plan, lockouts: Map<string, LockSource
 export type ResponseOutcome =
   | 'secured'
   | 'picked-by-plan-team-other-player'
+  | 'picked-by-plan-team-player-unknown'
   | 'denied-by-plan-team-ban'
   | 'denied-by-opponent-ban'
   | 'denied-by-opponent-pick'
@@ -59,11 +60,21 @@ export interface ResponseFinding {
   referenceAction?: DraftAction;
 }
 
-export type ResponseVerdict = 'blocked-before-draft' | 'denied' | 'not-denied' | 'undetermined';
+export type ResponseVerdict = 'blocked-before-draft' | 'denied' | 'assignment-mismatch' | 'not-denied' | 'undetermined';
+
+/**
+ * Player-assignment check, separate from team-level availability:
+ * - `mismatch`: the plan team picked a plan champion, but rosters show another player on it (confirmed).
+ * - `unknown`: the plan team picked a plan champion, but rosters do not identify the player.
+ * - `confirmed`: every plan champion the plan team picked was played by the planned player.
+ * - `not-applicable`: the plan team picked none of the plan champions in the legal part of the response.
+ */
+export type AssignmentStatus = 'confirmed' | 'mismatch' | 'unknown' | 'not-applicable';
 
 export interface ResponseEvaluation {
   plan: Plan;
   verdict: ResponseVerdict;
+  assignment: AssignmentStatus;
   replayValid: boolean;
   conflict?: Conflict;
   findings: ResponseFinding[];
@@ -91,19 +102,28 @@ export function evaluateAgainstResponse(
     return { slot, outcome: replay.valid ? 'untouched' : 'undetermined' };
   });
 
+  const has = (o: ResponseOutcome) => findings.some((f) => f.outcome === o);
+  let assignment: AssignmentStatus;
+  if (has('picked-by-plan-team-other-player')) assignment = 'mismatch';
+  else if (has('picked-by-plan-team-player-unknown')) assignment = 'unknown';
+  else if (has('secured')) assignment = 'confirmed';
+  else assignment = 'not-applicable';
+
   let verdict: ResponseVerdict;
   if (!before.available) verdict = 'blocked-before-draft';
   else if (findings.some((f) => f.outcome.startsWith('denied'))) verdict = 'denied';
-  else if (findings.some((f) => f.outcome === 'undetermined')) verdict = 'undetermined';
+  else if (assignment === 'mismatch') verdict = 'assignment-mismatch';
+  else if (has('undetermined')) verdict = 'undetermined';
   else verdict = 'not-denied';
-  return { plan, verdict, replayValid: replay.valid, conflict: replay.conflict, findings };
+  return { plan, verdict, assignment, replayValid: replay.valid, conflict: replay.conflict, findings };
 }
 
 function classify(action: DraftAction, slot: PlanSlot, planTeamId: string): ResponseOutcome {
   const own = action.teamId === planTeamId;
   if (action.kind === 'ban') return own ? 'denied-by-plan-team-ban' : 'denied-by-opponent-ban';
   if (!own) return 'denied-by-opponent-pick';
-  if (action.player && playerKey(action.player) !== playerKey(slot.player)) return 'picked-by-plan-team-other-player';
+  if (!action.player) return 'picked-by-plan-team-player-unknown';
+  if (playerKey(action.player) !== playerKey(slot.player)) return 'picked-by-plan-team-other-player';
   return 'secured';
 }
 

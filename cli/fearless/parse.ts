@@ -256,7 +256,7 @@ export function reconcileSeries(
     const fg = byId.get(row.gameId);
     if (!fg) {
       add('error', 'missing-feed-game', 'the feed has no started game with this game id');
-      return { gameNumber: row.gameNumber, gameId: row.gameId, patch: row.patch, startedAt: row.startedAt, teams: row.teams, winnerTeamId: row.winnerTeamId, actions: [], status: 'unresolved', issues: gameIssues };
+      return { gameNumber: row.gameNumber, gameId: row.gameId, patch: row.patch, startedAt: row.startedAt, teams: row.teams, winnerTeamId: row.winnerTeamId, actions: [], status: 'unresolved', sideCheck: 'not-checked', issues: gameIssues };
     }
     for (const i of fg.issues) gameIssues.push({ ...i, gameNumber: row.gameNumber });
     for (const i of validateDraft(fg.draft, row.gameId)) gameIssues.push({ ...i, gameNumber: row.gameNumber });
@@ -291,10 +291,14 @@ export function reconcileSeries(
       };
     });
     for (const t of unknownTeams) add('error', 'unknown-team', `acting team ${t} is not one of the metadata teams`);
-    for (const m of sideMismatch) add('warning', 'side-mismatch', `unresolved side mismatch (${m}); labels were not changed`);
+    for (const m of sideMismatch) {
+      add('warning', 'side-mismatch', `unresolved side mismatch (${m}); labels were not changed. Side-dependent claims for this game are inconclusive; team-ID-based lockouts still apply`);
+    }
+    const metaSidesKnown = row.teams.every((t) => t.side !== undefined);
+    const sideCheck = sideMismatch.size > 0 ? 'conflict' : metaSidesKnown && actions.length > 0 ? 'agree' : 'not-checked';
 
     const status = gameIssues.some((i) => i.severity === 'error') ? 'unresolved' : gameIssues.length > 0 ? 'flagged' : 'ok';
-    return { gameNumber: row.gameNumber, gameId: row.gameId, patch: row.patch, startedAt: row.startedAt, teams: row.teams, winnerTeamId: row.winnerTeamId, actions, status, issues: gameIssues };
+    return { gameNumber: row.gameNumber, gameId: row.gameId, patch: row.patch, startedAt: row.startedAt, teams: row.teams, winnerTeamId: row.winnerTeamId, actions, status, sideCheck, issues: gameIssues };
   });
 
   return { seriesId, session, games, reversalsApplied: parsed.reversalsApplied, issues };

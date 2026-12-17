@@ -1,9 +1,10 @@
 import type { CompareResult, RepairResult, ScenarioResult } from './analysis.ts';
+import type { ChampionCatalog } from './champions.ts';
 import { topChampions, type PlayerHistory } from './history.ts';
 import type { BeforeDraftEvaluation, DenialEvidence, ResponseEvaluation, ResponseFinding } from './plans.ts';
 import type { ReferenceComparison } from './reference.ts';
 import { championKey, type Conflict, type LockSource } from './rules.ts';
-import type { DraftAction, GameDraft, Issue, MetaTeam, SeriesDrafts } from './types.ts';
+import type { DraftAction, GameDraft, Issue, MetaTeam, SeriesDrafts, Side } from './types.ts';
 
 export interface ReportContext {
   seriesId: string;
@@ -15,11 +16,22 @@ export interface ReportContext {
   blind: boolean;
   referenceFile?: string;
   reference?: ReferenceComparison;
+  /** Target-game sides from metadata only (shown in blind mode on purpose; no target feed data). */
+  targetSides?: { id: string; name: string; side?: Side }[];
+  champions?: ChampionCatalog;
+  championNote?: string;
+  normalizedChampions?: string[];
+  /** Blind mode: the verified boundary after which the feed was not read. */
+  feedStoppedAfter?: string;
 }
 
 const RULE = '-'.repeat(78);
 const heading = (n: number, title: string) => `\n${n}. ${title}\n${RULE}`;
-const side = (a: DraftAction) => a.metaSide ?? a.feedSide ?? '?';
+/** Side label of an action; `side?` when the feed and metadata disagree (never silently picks one). */
+const side = (a: DraftAction) => {
+  if (a.feedSide !== undefined && a.metaSide !== undefined && a.feedSide !== a.metaSide) return 'side?';
+  return a.metaSide ?? a.feedSide ?? '?';
+};
 
 export function describeAction(a: DraftAction): string {
   const who = a.player ? ` (${a.player})` : '';
@@ -47,32 +59,58 @@ function gameValidationLine(g: GameDraft): string {
   const blue = g.teams.find((t) => t.side === 'blue')?.name ?? '?';
   const red = g.teams.find((t) => t.side === 'red')?.name ?? '?';
   const picks = g.actions.filter((a) => a.kind === 'pick').length;
-  const sideOk = g.actions.every((a) => a.feedSide === a.metaSide);
-  return `  G${g.gameNumber} ${g.startedAt?.slice(0, 10) ?? ''} patch ${g.patch ?? '?'}  blue=${blue}  red=${red}  ${g.status.toUpperCase()}  ` +
-    `${g.actions.length} actions (${picks}P/${g.actions.length - picks}B), feed sides ${sideOk ? 'match' : 'DIFFER FROM'} metadata`;
+  const sides = g.sideCheck === 'conflict'
+    ? 'sides INCONCLUSIVE (feed and metadata disagree; side assignments withheld)'
+    : `blue=${blue}  red=${red}`;
+  const sideNote = g.sideCheck === 'agree' ? 'feed sides match metadata' : g.sideCheck === 'conflict' ? 'side-dependent claims withheld' : 'sides not checked';
+  return `  G${g.gameNumber} ${g.startedAt?.slice(0, 10) ?? ''} patch ${g.patch ?? '?'}  ${sides}  ${g.status.toUpperCase()}  ` +
+    `${g.actions.length} actions (${picks}P/${g.actions.length - picks}B), ${sideNote}`;
 }
 
 export function formatDraft(g: GameDraft, indent = '    '): string[] {
-  return g.actions.map((a) => `${indent}${String(a.slot).padStart(2)} ${side(a).padEnd(4)} ${a.kind.padEnd(4)} ${a.teamName.padEnd(18)} ${a.champion}${a.player ? ` (${a.player})` : ''}${a.edited ? `  [EDITED, was ${a.edited.originalChampion}]` : ''}`);
+  // In a side-conflict game no row gets a blue/red label, even where one team's labels happen to agree.
+  const label = (a: DraftAction) => (g.sideCheck === 'conflict' ? 'side?' : side(a));
+  return g.actions.map((a) => `${indent}${String(a.slot).padStart(2)} ${label(a).padEnd(4)} ${a.kind.padEnd(4)} ${a.teamName.padEnd(18)} ${a.champion}${a.player ? ` (${a.player})` : ''}${a.edited ? `  [EDITED, was ${a.edited.originalChampion}]` : ''}`);
 }
 
-export function formatValidation(series: SeriesDrafts, ctx: Pick<ReportContext, 'targetGame' | 'blind' | 'referenceFile' | 'reference'>): string[] {
+export function formatValidation(
+  series: SeriesDrafts,
+  ctx: Pick<ReportContext, 'targetGame' | 'blind' | 'referenceFile' | 'reference' | 'feedStoppedAfter' | 'champions' | 'championNote' | 'normalizedChampions'>,
+): string[] {
   const lines: string[] = [];
   const shown = series.games.filter((g) => !ctx.blind || g.gameNumber < ctx.targetGame);
   for (const g of shown) {
     lines.push(gameValidationLine(g));
     lines.push(...issueLines(g.issues));
   }
-  if (ctx.blind) lines.push(`  (blind: Game ${ctx.targetGame}+ hidden)`);
+  if (ctx.blind) {
+    lines.push(`  (blind: feed reading stopped after ${ctx.feedStoppedAfter ?? `Game ${ctx.targetGame - 1}`}; Game ${ctx.targetGame}+ feed events,`);
+    lines.push(`   metadata rows, roster rows and reference rows were not used. Only Game ${ctx.targetGame} metadata sides are shown.)`);
+  }
   lines.push(`  Reversal events undone via revertedEventId: ${series.reversalsApplied}`);
   lines.push(...issueLines(series.issues, '  '));
   lines.push('  Game association: each draft is buffered until the next series-started-game, and its seriesStateDelta game id must equal that game and its metadata row.');
   if (ctx.reference) {
     const r = ctx.reference;
-    lines.push(`  Independent record (${ctx.referenceFile}): ${r.matched}/${r.compared} actions match on side, kind and champion for G${r.gamesCompared.join(', G')}; blue side team matches ${r.blueTeamMatches}/${r.gamesCompared.length}.`);
+    if (r.sideVerifiedGames.length > 0) {
+      lines.push(`  Independent record (${ctx.referenceFile}): ${r.matched}/${r.compared} actions match on side, kind and champion for G${r.sideVerifiedGames.join(', G')}; blue side team matches ${r.blueTeamMatches}/${r.sideVerifiedGames.length}.`);
+    } else {
+      lines.push(`  Independent record (${ctx.referenceFile}): no side-verified game to compare.`);
+    }
+    for (const s of r.sideInconclusive) {
+      lines.push(`    G${s.gameNumber}: sides INCONCLUSIVE (feed and metadata disagree). ${s.matchedKindChampion}/${s.compared} actions match on kind and champion only;`);
+      lines.push(`      the reference side agrees with metadata on ${s.refAgreesWithMeta} and with the feed on ${s.refAgreesWithFeed} slots (reported, not used to pick a source).`);
+    }
     for (const d of r.discrepancies) lines.push(`    MISMATCH ${d}`);
   } else {
     lines.push('  Independent record: not compared (pass --reference <csv>) -> INCONCLUSIVE for external verification.');
+  }
+  if (ctx.champions) {
+    const c = ctx.champions;
+    const what = c.kind === 'patch-list' ? `patch champion list ${c.patch ?? '?'}` : 'dataset-observed champion names';
+    lines.push(`  Champion names checked against ${what} (${c.source}, ${c.size} champions). Tournament availability (pro-play holds) is not verified.`);
+    if (ctx.championNote) lines.push(`    note: ${ctx.championNote}`);
+    if (ctx.normalizedChampions?.length) lines.push(`    normalized input: ${ctx.normalizedChampions.join(', ')}`);
   }
   return lines;
 }
@@ -102,7 +140,8 @@ function findingText(f: ResponseFinding): string {
   const c = f.slot.champion;
   switch (f.outcome) {
     case 'secured': return `${c}: picked by the plan team at ${describeAction(f.action!)}`;
-    case 'picked-by-plan-team-other-player': return `${c}: picked by the plan team, but by another player (${describeAction(f.action!)})`;
+    case 'picked-by-plan-team-other-player': return `${c}: ASSIGNMENT MISMATCH - picked by the plan team, but rosters show ${f.action!.player} on it, not ${f.slot.player} (${describeAction(f.action!)})`;
+    case 'picked-by-plan-team-player-unknown': return `${c}: picked by the plan team; player UNKNOWN (no roster row for this pick), so ${f.slot.player} is not confirmed (${describeAction(f.action!)})`;
     case 'denied-by-plan-team-ban': return `${c}: DENIED - the plan team itself banned it at ${describeAction(f.action!)}`;
     case 'denied-by-opponent-ban': return `${c}: DENIED - opponent ban at ${describeAction(f.action!)}`;
     case 'denied-by-opponent-pick': return `${c}: DENIED - opponent pick at ${describeAction(f.action!)}`;
@@ -116,7 +155,8 @@ function findingText(f: ResponseFinding): string {
 const VERDICT: Record<ResponseEvaluation['verdict'], string> = {
   'blocked-before-draft': 'BLOCKED before the draft (see section 4)',
   denied: 'DENIED by an explicit action in this response',
-  'not-denied': 'NOT DENIED by this response (availability only; not a win prediction)',
+  'assignment-mismatch': 'NOT AS PLANNED - no denial, but the plan team gave a plan champion to a different player',
+  'not-denied': 'NOT DENIED by this response at team level (availability only; not a win prediction)',
   undetermined: 'UNDETERMINED - the response is not a valid counterfactual past its first conflict',
 };
 
@@ -131,12 +171,43 @@ function formatResponse(s: ScenarioResult, target: number): string[] {
   }
   for (const e of s.response) {
     lines.push(`    Plan ${e.plan.id}: ${VERDICT[e.verdict]}`);
+    lines.push(`      player assignment: ${ASSIGNMENT[e.assignment]}`);
     for (const f of e.findings) lines.push(`      - ${findingText(f)}`);
   }
   return lines;
 }
 
-function formatDenialEvidence(planId: string, evidence: DenialEvidence[], ctx: ReportContext, targetSideOpponent?: string): string[] {
+const ASSIGNMENT: Record<ResponseEvaluation['assignment'], string> = {
+  confirmed: 'CONFIRMED for every plan champion the plan team picked',
+  mismatch: 'MISMATCH (confirmed by rosters)',
+  unknown: 'UNKNOWN (the feed names the team, but rosters do not name the player)',
+  'not-applicable': 'not applicable (the plan team picked none of the plan champions here)',
+};
+
+type TargetSide = {
+  /** Metadata sides of the target game; omitted on a conflict so no caller can present them as settled. */
+  sides?: { id: string; name: string; side?: Side }[];
+  opponentSide?: Side;
+  status: 'agree' | 'conflict' | 'metadata-only' | 'unknown';
+  /** Why metadata-only: the target feed was not read (blind) or was read but sides could not be checked. */
+  basis: string;
+};
+
+/**
+ * Target-game side status shared by compare and inspect. Uses the parsed target draft's side check when
+ * the target game was read; in blind mode (or without a parsed target draft) the sides are metadata-only.
+ */
+function targetSideStatus(series: SeriesDrafts, ctx: ReportContext): TargetSide {
+  const targetDraft = ctx.blind ? undefined : series.games.find((g) => g.gameNumber === ctx.targetGame);
+  const sides = ctx.targetSides;
+  const opponentSide = sides?.find((t) => t.id === ctx.opponent.id)?.side;
+  if (targetDraft?.sideCheck === 'conflict') return { status: 'conflict', basis: 'feed and metadata disagree' };
+  if (targetDraft?.sideCheck === 'agree') return { sides, opponentSide, status: 'agree', basis: 'metadata and feed agree' };
+  const basis = targetDraft ? 'metadata only; not checked against the feed' : 'metadata only; target feed not read';
+  return { sides, opponentSide, status: sides?.some((t) => t.side) ? 'metadata-only' : 'unknown', basis };
+}
+
+function formatDenialEvidence(planId: string, evidence: DenialEvidence[], ctx: ReportContext, target: TargetSide): string[] {
   const lines = [`  Plan ${planId}:`];
   for (const d of evidence) {
     const bans = d.earlierBans.length
@@ -145,7 +216,11 @@ function formatDenialEvidence(planId: string, evidence: DenialEvidence[], ctx: R
     const usage = d.opponentPriorUsage.length ? d.opponentPriorUsage.map((u) => `${u.player} ${u.count}/${u.games}`).join(', ') : 'none';
     lines.push(`    ${d.champion}: earlier bans in this series: ${bans}; ${ctx.opponent.name} players' prior games: ${usage}`);
   }
-  if (targetSideOpponent === 'blue') lines.push(`    ${ctx.opponent.name} is blue side in Game ${ctx.targetGame} (metadata), so it has first pick and can take one plan champion before the plan team picks.`);
+  if (target.status === 'conflict') {
+    lines.push(`    Game ${ctx.targetGame} side and first pick: INCONCLUSIVE (feed and metadata sides disagree).`);
+  } else if (target.opponentSide === 'blue') {
+    lines.push(`    ${ctx.opponent.name} is blue side in Game ${ctx.targetGame} (${target.basis}), so it has first pick and can take one plan champion before the plan team picks.`);
+  }
   return lines;
 }
 
@@ -223,9 +298,8 @@ export function formatCompare(series: SeriesDrafts, result: CompareResult, ctx: 
   }
 
   out.push(heading(6, 'Possible denial evidence (not actions that deny the plan)'));
-  const targetDraft = series.games.find((g) => g.gameNumber === target);
-  const opponentSide = targetDraft?.teams.find((t) => t.id === ctx.opponent.id)?.side;
-  for (const [planId, evidence] of result.denialEvidence) out.push(...formatDenialEvidence(planId, evidence, ctx, opponentSide));
+  const targetSide = targetSideStatus(series, ctx);
+  for (const [planId, evidence] of result.denialEvidence) out.push(...formatDenialEvidence(planId, evidence, ctx, targetSide));
 
   if (result.edited?.replay.legal) {
     out.push(heading(7, 'Manual repair candidates in the edited scenario'));
@@ -254,8 +328,12 @@ export function formatInspect(
   out.push(heading(3, `Champions locked before Game ${ctx.targetGame}`));
   if (!lockouts) out.push('  not computed: earlier games are unresolved or illegal');
   else out.push(`  ${[...lockouts.values()].map((l) => l.champion).sort().join(', ')}`);
-  const target = series.games.find((g) => g.gameNumber === ctx.targetGame);
-  if (target) out.push(`  Game ${ctx.targetGame} sides (metadata): ${target.teams.map((t) => `${t.name}=${t.side ?? '?'}`).join(', ')}`);
+  const ts = targetSideStatus(series, ctx);
+  if (ts.status === 'conflict') {
+    out.push(`  Game ${ctx.targetGame} sides: INCONCLUSIVE (feed and metadata disagree); side assignments and first pick withheld. Team-ID lockouts are unaffected.`);
+  } else if (ts.sides) {
+    out.push(`  Game ${ctx.targetGame} sides (${ts.basis}): ${ts.sides.map((t) => `${t.name}=${t.side ?? '?'}`).join(', ')}`);
+  }
   out.push(heading(4, 'Prior player history (finished, valid games before this series; top 8)'));
   for (const { team, players } of histories) {
     out.push(`  ${team.name}`);

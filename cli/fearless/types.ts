@@ -116,6 +116,13 @@ export interface DraftAction {
 
 export type DraftStatus = 'ok' | 'flagged' | 'unresolved';
 
+/**
+ * Whether every action's feed side equals the acting team's metadata side. On `conflict`, side-dependent
+ * conclusions (blue/red labels, first pick, side columns of a reference comparison) are inconclusive;
+ * team-ID-based results (lockouts, who banned or picked what) are unaffected.
+ */
+export type SideCheck = 'agree' | 'conflict' | 'not-checked';
+
 export interface GameDraft {
   gameNumber: number;
   gameId: string;
@@ -125,6 +132,7 @@ export interface GameDraft {
   winnerTeamId?: string;
   actions: DraftAction[];
   status: DraftStatus;
+  sideCheck: SideCheck;
   issues: Issue[];
 }
 

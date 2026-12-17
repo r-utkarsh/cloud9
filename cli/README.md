@@ -16,6 +16,13 @@ $env:STL_DATA_DIR = 'C:\Users\utkar\Documents\stl-hackathon-2026-grid-starter'
 
 ## Commands
 
+Champion lists (Riot Data Dragon, public static data, saved to `local-data/champions/<patch>.json`):
+
+```powershell
+node cli/ddragon-champions.ts --patch 15.11
+node cli/ddragon-champions.ts --patch 15.16
+```
+
 Case 1 (reference case, series 2796222):
 
 ```powershell
@@ -47,12 +54,45 @@ npm run typecheck:cli   # tsc -p tsconfig.cli.json (also part of tsc -b)
 `npm run fearless -- help` prints usage. `--edit G<n>:<slot>=<Champion>` replaces the pick at draft slot `<slot>` (1-20 in
 recorded order). `--plan "ID;Label;Player/role/Champion,..."` takes two or three assignments. `--target-game` defaults to 3.
 
+`leaguepedia-reference.ts` groups games by Leaguepedia `MatchId`. If the date and team return more than one match, it lists
+the matches (ids, teams, game numbers; no champions) and exits until `--match <MatchId>` picks one. The CSV carries a `match`
+column, and `--reference` rejects files that mix matches or repeat a game/slot row.
+
+### Champion names
+
+`--plan` and `--edit` champions must be in a trusted list; case, punctuation and common variants are accepted (`kaisa`,
+`MonkeyKing` -> Wukong, `Nunu` -> Nunu & Willump) and printed in canonical spelling. Source, in order:
+
+1. `--champions <file>` or `local-data/champions/<series patch>.json` (Data Dragon). Verifies that the champion existed in the
+   client on that patch, even if nobody in the series or the GRID sample played it. It does **not** verify tournament
+   availability (e.g. a new champion held out of pro play, or an emergency disable).
+2. Fallback: GRID `meta/characters.csv`. Official names, but only champions that appear somewhere in the dataset and not
+   patch-specific, so a real but never-played champion is rejected. The report says which source was used.
+
+### What `--blind` guarantees
+
+The feed is read only up to the `series-ended-game` of Game N-1, located by the game id in `meta/games.csv`; the target
+draft (which arrives before its `series-started-game`) and everything after it are never decoded. If that boundary is not in
+the feed, the CLI stops with an error. Metadata and roster rows for Game N+ are dropped before parsing, evaluation and
+reporting. Reference rows whose `game` is an integer >= N are dropped inside the reference parser before any row check, so a
+duplicate or malformed hidden row cannot fail the run, appear in a message or reach the comparison. Visible rows get the full
+checks (side, kind, slot, champion, one match id, no duplicate game/slot). A row whose `game` value is not a positive integer
+is still rejected, since it cannot be shown to be hidden; the message repeats only that value. Without `--blind` the whole
+file is validated. Intentionally shown: the target game's sides from metadata (known before a draft), labelled
+`metadata only; target feed not read`. Player histories use only games that started before the series.
+
 ## What it does
 
 - **Parse** (`fearless/parse.ts`): drafts are buffered until the next `series-started-game` and must carry that game's id in
   `seriesStateDelta`. Reversals are undone only through `revertedEventId`; otherwise the draft is unresolved. Twenty actions,
   10/10 picks/bans and `draftActions` sequence 1..20 are validation checks, not splitting rules. Feed sides and metadata sides
   are kept separately and mismatches are flagged, never flipped. Games 1..N-1 must be complete, valid and in the same session.
+  When feed and metadata sides disagree in a game, side-dependent conclusions are withheld: drafts show `side?`, the
+  reference comparison scores only kind and champion for that game (and reports which source its sides agree with), and the
+  first-pick note is INCONCLUSIVE. Lockouts and who banned or picked what are keyed by team id and still apply. In such a
+  game every draft row shows `side?` and the validation line names no blue/red team. Without `--blind`, `inspect` and
+  `compare` use the same target-side check: `Game N sides: INCONCLUSIVE` on a conflict (no assignment printed),
+  `metadata and feed agree` when both sources match, and `metadata only; not checked against the feed` otherwise.
 - **Rules** (`fearless/rules.ts`): hard Fearless. Picks in completed games lock the champion for both teams, and ordinary bans
   apply to their own game. A champion cannot be picked or banned twice in a game, and a ban of an already locked champion is
   treated as illegal (an assumption that no replayed real draft contradicted). An edit replaces exactly one pick and stops at
@@ -61,6 +101,8 @@ recorded order). `--plan "ID;Label;Player/role/Champion,..."` takes two or three
   naming the locking pick. (2) Replay against the recorded Game 3 draft, crediting each ban or pick to the team that made it.
   After the first conflict under edited lockouts, later actions are reference evidence only. Earlier bans and prior opponent
   usage are reported separately as possible-denial evidence. Repairs are the same player's prior champions, including any
-  champion the edit freed.
+  champion the edit freed. Player assignment is a separate result: a plan champion picked by the plan team but played by
+  another teammate (per rosters) is `NOT AS PLANNED`/MISMATCH, never "not denied"; if rosters do not name the player the
+  assignment is UNKNOWN while team-level availability is still reported.
 - Player-champion counts come from `meta/rosters.csv` (finished, valid games before the series). Roles are coach-stated,
   because rosters carry no role column, so role fit is reported as unknown. Nothing is a win prediction.
