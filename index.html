@@ -1,14 +1,21 @@
 <!doctype html>
-<html lang="en">
+<html lang="en" data-theme="dark">
   <head>
     <meta charset="UTF-8" />
     <link rel="icon" type="image/svg+xml" href="/cloud9/favicon.svg" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <script>
+      try {
+        if (localStorage.getItem('fearless-theme') === 'light') document.documentElement.dataset.theme = 'light'
+      } catch {
+        // Storage is optional.
+      }
+    </script>
     <title>Fearless Draft Lab</title>
-    <script type="module" crossorigin src="/cloud9/assets/index-C-J9bcfD.js"></script>
-    <link rel="stylesheet" crossorigin href="/cloud9/assets/index-BssZBToH.css">
+    <script type="module" crossorigin src="/cloud9/assets/index-MlnZWYV3.js"></script>
+    <link rel="stylesheet" crossorigin href="/cloud9/assets/index-VgTUvD_8.css">
   </head>
   <body>
-    <div id="root"></div>
+    <div id="root"></div>
   </body>
 </html>
