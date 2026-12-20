@@ -47,3 +47,4 @@ cloud9_rulings_and_2025.md
 .idea/shelf/
 # Locally derived data and reference records (never commit)
 local-data/
+dist-pages/

@@ -1,6 +1,7 @@
 import { checkPrerequisites } from './parse.ts';
 import type { PlayerHistory } from './history.ts';
 import {
+  collectChampionEvidence,
   collectDenialEvidence,
   evaluateAgainstResponse,
   evaluateBeforeDraft,
@@ -26,9 +27,12 @@ import {
 import type { DraftAction, GameDraft, Issue, SeriesDrafts } from './types.ts';
 
 export interface RepairResult {
+  sourcePlanId: string;
   candidate: RepairCandidate;
   before: BeforeDraftEvaluation;
   response?: ResponseEvaluation;
+  /** Possible-denial evidence for the replacement champion (earlier games and pre-series history only). */
+  evidence: DenialEvidence;
 }
 
 export interface ScenarioResult {
@@ -133,9 +137,11 @@ function runScenario(
     for (const evaluation of before.filter((b) => !b.available)) {
       for (const candidate of suggestRepairs(evaluation, lockouts, input.history, { freedChampions })) {
         repairs.push({
+          sourcePlanId: evaluation.plan.id,
           candidate,
           before: evaluateBeforeDraft(candidate.plan, lockouts, input.history),
           response: response ? evaluateAgainstResponse(candidate.plan, input.planTeamId, lockouts, response) : undefined,
+          evidence: collectChampionEvidence(candidate.replacement.champion, input.planTeamId, games, input.opponentHistories),
         });
       }
     }

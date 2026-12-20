@@ -104,5 +104,11 @@ file is validated. Intentionally shown: the target game's sides from metadata (k
   champion the edit freed. Player assignment is a separate result: a plan champion picked by the plan team but played by
   another teammate (per rosters) is `NOT AS PLANNED`/MISMATCH, never "not denied"; if rosters do not name the player the
   assignment is UNKNOWN while team-level availability is still reported.
+- **Repair warnings**: repair order stays the player's prior count (freed champions appended) and is not changed by
+  warnings. Each repair shows warnings for its replacement champion: earlier bans in Games 1..N-1 (game, slot, team, marked
+  own team or opponent) and the opponent players' prior games with denominators, listing `0 observed` (has history, no games
+  on it) apart from `no prior history (unknown)`. An earlier ban does not lock a champion, and usage is familiarity, not pick
+  likelihood. Confirmed denials appear only under "against stated response". In `--blind` the warnings use only earlier
+  games and pre-series history.
 - Player-champion counts come from `meta/rosters.csv` (finished, valid games before the series). Roles are coach-stated,
   because rosters carry no role column, so role fit is reported as unknown. Nothing is a win prediction.

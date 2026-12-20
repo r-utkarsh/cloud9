@@ -207,14 +207,30 @@ function targetSideStatus(series: SeriesDrafts, ctx: ReportContext): TargetSide 
   return { sides, opponentSide, status: sides?.some((t) => t.side) ? 'metadata-only' : 'unknown', basis };
 }
 
+/** Earlier bans of a champion in this series, each labelled own team or opponent. */
+function earlierBansText(d: DenialEvidence): string {
+  return d.earlierBans.length
+    ? d.earlierBans.map((b) => `G${b.gameNumber} slot ${b.slot} by ${b.teamName} (${b.byOpponent ? 'opponent' : 'own team'})`).join('; ')
+    : 'none';
+}
+
+/**
+ * Opponent players' prior usage with denominators. Players with history and zero observed games are
+ * listed separately from players with no prior history (unknown, not zero).
+ */
+function opponentUsageText(d: DenialEvidence): string {
+  const parts: string[] = [];
+  parts.push(d.opponentPriorUsage.length ? d.opponentPriorUsage.map((u) => `${u.player} ${u.count}/${u.games}`).join(', ') : 'none observed');
+  if (d.opponentZeroUsage.length) parts.push(`0 observed: ${d.opponentZeroUsage.map((u) => `${u.player} 0/${u.games}`).join(', ')}`);
+  if (d.opponentMissingHistory.length) parts.push(`no prior history (unknown): ${d.opponentMissingHistory.join(', ')}`);
+  if (!d.opponentPriorUsage.length && !d.opponentZeroUsage.length && !d.opponentMissingHistory.length) return 'unknown (no opponent players identified)';
+  return parts.join('; ');
+}
+
 function formatDenialEvidence(planId: string, evidence: DenialEvidence[], ctx: ReportContext, target: TargetSide): string[] {
   const lines = [`  Plan ${planId}:`];
   for (const d of evidence) {
-    const bans = d.earlierBans.length
-      ? d.earlierBans.map((b) => `G${b.gameNumber} slot ${b.slot} by ${b.teamName}${b.byOpponent ? '' : ' (plan team)'}`).join('; ')
-      : 'none';
-    const usage = d.opponentPriorUsage.length ? d.opponentPriorUsage.map((u) => `${u.player} ${u.count}/${u.games}`).join(', ') : 'none';
-    lines.push(`    ${d.champion}: earlier bans in this series: ${bans}; ${ctx.opponent.name} players' prior games: ${usage}`);
+    lines.push(`    ${d.champion}: earlier bans in this series: ${earlierBansText(d)}; ${ctx.opponent.name} players' prior games: ${opponentUsageText(d)}`);
   }
   if (target.status === 'conflict') {
     lines.push(`    Game ${ctx.targetGame} side and first pick: INCONCLUSIVE (feed and metadata sides disagree).`);
@@ -224,13 +240,15 @@ function formatDenialEvidence(planId: string, evidence: DenialEvidence[], ctx: R
   return lines;
 }
 
-function formatRepairs(repairs: RepairResult[], target: number): string[] {
+function formatRepairs(repairs: RepairResult[], target: number, opponentName: string): string[] {
   if (repairs.length === 0) return ['  No blocked plan in the edited scenario, or no prior-history candidates for the blocked slot.'];
   const lines: string[] = [];
   for (const r of repairs) {
     const c = r.candidate;
     lines.push(`  ${c.plan.slots.map((s) => s.champion).join(' + ')}  (replace ${c.replaces.player} ${c.replaces.champion} -> ${c.replacement.champion}; ${c.priorCount}/${c.priorGames} prior games${c.freedByEdit ? '; FREED by the edit' : ''})`);
     lines.push(`    before the Game ${target} draft: ${r.before.available ? 'AVAILABLE' : `BLOCKED (${r.before.slots.filter((s) => !s.available).map((s) => s.slot.champion).join(', ')})`}`);
+    lines.push(`    warnings for ${c.replacement.champion} (possible denial, not a denial): earlier bans in this series: ${earlierBansText(r.evidence)}`);
+    lines.push(`      ${opponentName} players' prior games: ${opponentUsageText(r.evidence)}`);
     if (r.response) {
       lines.push(`    against stated response: ${VERDICT[r.response.verdict]}`);
       for (const f of r.response.findings) lines.push(`      - ${findingText(f)}`);
@@ -238,6 +256,8 @@ function formatRepairs(repairs: RepairResult[], target: number): string[] {
   }
   lines.push('  Repair assumptions: the same player plays the replacement in the same coach-stated role; neither team bans it and the opponent does not pick it');
   lines.push('  before the plan team does in the target game; the rest of the edited earlier games stays as recorded. Prior counts show familiarity, not strength on this patch.');
+  lines.push(`  Warnings use Games 1-${target - 1} and pre-series history only. An earlier ban does not lock a champion; opponent prior games show familiarity,`);
+  lines.push('  not how likely a pick or ban is. Order is by the plan player\'s prior count (unchanged by warnings).');
   return lines;
 }
 
@@ -303,7 +323,7 @@ export function formatCompare(series: SeriesDrafts, result: CompareResult, ctx: 
 
   if (result.edited?.replay.legal) {
     out.push(heading(7, 'Manual repair candidates in the edited scenario'));
-    out.push(...formatRepairs(result.edited.repairs, target));
+    out.push(...formatRepairs(result.edited.repairs, target, ctx.opponent.name));
   }
 
   out.push(`\nAvailability is not a win prediction. "Not denied" means no recorded action removed the champion; it says nothing about whether the plan would win.`);

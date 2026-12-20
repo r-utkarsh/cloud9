@@ -1,75 +1,53 @@
-# React + TypeScript + Vite
+# Fearless Draft Lab
 
-This template provides a minimal setup to get React working in Vite with HMR and some ESLint rules.
+A local browser workspace for League of Legends hard Fearless draft planning. Pick a series, change one earlier pick, and compare your plans for a later game.
 
-Currently, two official plugins are available:
+## Try the fictional sample
 
-- [@vitejs/plugin-react](https://github.com/vitejs/vite-plugin-react/blob/main/packages/plugin-react) uses [Oxc](https://oxc.rs)
-- [@vitejs/plugin-react-swc](https://github.com/vitejs/vite-plugin-react/blob/main/packages/plugin-react-swc) uses [SWC](https://swc.rs/)
+[Open the hosted fictional demo](https://r-utkarsh.github.io/cloud9/). It uses the same analysis in the browser and loads the recorded draft when you reveal it. The published build uses generated fictional records.
 
-## React Compiler
+Use Node.js 24. The sample generates a temporary fictional series and uses the same browser workspace and analysis as the GRID workflow.
 
-The React Compiler is not enabled on this template because of its impact on dev & build performances. To add it, see [this documentation](https://react.dev/learn/react-compiler/installation).
-
-## Expanding the ESLint configuration
-
-If you are developing a production application, we recommend updating the configuration to enable type-aware lint rules:
-
-```js
-export default defineConfig([
-  globalIgnores(['dist']),
-  {
-    files: ['**/*.{ts,tsx}'],
-    extends: [
-      // Other configs...
-
-      // Remove tseslint.configs.recommended and replace with this
-      tseslint.configs.recommendedTypeChecked,
-      // Alternatively, use this for stricter rules
-      tseslint.configs.strictTypeChecked,
-      // Optionally, add this for stylistic rules
-      tseslint.configs.stylisticTypeChecked,
-
-      // Other configs...
-    ],
-    languageOptions: {
-      parserOptions: {
-        project: ['./tsconfig.node.json', './tsconfig.app.json'],
-        tsconfigRootDir: import.meta.dirname,
-      },
-      // other options...
-    },
-  },
-])
-
+```powershell
+npm.cmd ci
+npm.cmd run build
+npm.cmd run demo
 ```
 
-You can also install [eslint-plugin-react-x](https://npmx.dev/package/eslint-plugin-react-x) and [eslint-plugin-react-dom](https://npmx.dev/package/eslint-plugin-react-dom) for React-specific lint rules:
+Open http://127.0.0.1:4174/, choose **Load fictional example**, and then select **Compare plans**. Select **Reveal recorded draft** to replay the fictional third game.
 
-```js
-// eslint.config.js
-import reactX from 'eslint-plugin-react-x'
-import reactDom from 'eslint-plugin-react-dom'
+## Run the workspace
 
-export default defineConfig([
-  globalIgnores(['dist']),
-  {
-    files: ['**/*.{ts,tsx}'],
-    extends: [
-      // Other configs...
-      // Enable lint rules for React
-      reactX.configs['recommended-typescript'],
-      // Enable lint rules for React DOM
-      reactDom.configs.recommended,
-    ],
-    languageOptions: {
-      parserOptions: {
-        project: ['./tsconfig.node.json', './tsconfig.app.json'],
-        tsconfigRootDir: import.meta.dirname,
-      },
-      // other options...
-    },
-  },
-])
+Use Node.js 24 and the local GRID starter dataset.
 
+```powershell
+npm.cmd install
+$env:STL_DATA_DIR = 'C:\path\to\stl-hackathon-2026-grid-starter'
+npm.cmd run dev
 ```
+
+Open the localhost URL Vite prints. Set the dataset path to your own copy. The environment variable is optional if the dataset lives beside the repository as `stl-hackathon-2026-grid-starter`.
+
+1. Search by team, event, date, or series ID. Choose a series, planning team, and target game.
+2. Select an earlier pick and enter its replacement. Enter two to six plans with two or three distinct player, role, and champion assignments each.
+3. Select **Compare plans**. The blind result shows original and edited availability, lockout sources, and repair evidence from earlier games and pre-series player history. An illegal edit identifies the first conflict.
+4. Select **Reveal recorded draft** when you want to see the historical picks and bans replayed under the edited lockouts. If the replay hits a conflict, later slots are reference only.
+
+**Load Case B example** fills the workspace with the T1 vs Gen.G walkthrough. The same editor can then change its pick or plans.
+
+The workspace reuses the CLI analysis. Player roles are coach-stated, and prior usage counts describe familiarity. When a local independent reference is available, the footer shows matching draft actions. The app serves results locally from your dataset and keeps the source files outside the built frontend.
+
+## Check the project
+
+```powershell
+npm.cmd run test:cli
+npm.cmd run lint
+npm.cmd run build
+npm.cmd run preview
+```
+
+Keep the local dataset configured for preview. See [CLI usage](cli/README.md) for command-line workflows.
+
+## License
+
+Project code is available under the [MIT License](LICENSE). Supply your own GRID dataset for the local workspace.

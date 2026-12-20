@@ -10,7 +10,9 @@
     "preview": "vite preview",
     "fearless": "node cli/fearless-cli.ts",
     "test:cli": "node --test \"cli/**/*.test.ts\"",
-    "typecheck:cli": "tsc -p tsconfig.cli.json"
+    "typecheck:cli": "tsc -p tsconfig.cli.json",
+    "demo": "node cli/sample-preview.ts preview --host 127.0.0.1 --port 4174 --strictPort --bypass-lock",
+    "build:pages": "tsc -b && vite build --mode pages --base /cloud9/ --outDir dist-pages"
   },
   "dependencies": {
     "react": "^19.3.1",

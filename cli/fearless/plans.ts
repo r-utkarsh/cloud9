@@ -127,10 +127,49 @@ function classify(action: DraftAction, slot: PlanSlot, planTeamId: string): Resp
   return 'secured';
 }
 
+export interface OpponentUsage {
+  player: string;
+  count: number;
+  games: number;
+}
+
 export interface DenialEvidence {
   champion: string;
   earlierBans: { gameNumber: number; slot: number; teamName: string; byOpponent: boolean }[];
-  opponentPriorUsage: { player: string; count: number; games: number }[];
+  /** Opponent players with at least one prior game on the champion (familiarity, not pick likelihood). */
+  opponentPriorUsage: OpponentUsage[];
+  /** Opponent players with prior history (games > 0) but zero observed games on the champion. */
+  opponentZeroUsage: OpponentUsage[];
+  /** Opponent players with no finished, valid game before the series cutoff: usage is unknown, not zero. */
+  opponentMissingHistory: string[];
+}
+
+/**
+ * Possible-denial evidence for one champion: its earlier bans in this series (an earlier ban does not
+ * lock it) and the opponent players' prior usage. Callers must pass only games before the target game
+ * and histories built with the pre-series cutoff.
+ */
+export function collectChampionEvidence(
+  champion: string,
+  planTeamId: string,
+  earlierGames: GameDraft[],
+  opponentHistories: PlayerHistory[],
+): DenialEvidence {
+  const key = championKey(champion);
+  const earlierBans = earlierGames.flatMap((g) =>
+    g.actions
+      .filter((a) => a.kind === 'ban' && championKey(a.champion) === key)
+      .map((a) => ({ gameNumber: g.gameNumber, slot: a.slot, teamName: a.teamName, byOpponent: a.teamId !== planTeamId })),
+  );
+  const withHistory = opponentHistories.filter((h) => h.games > 0);
+  const usage = withHistory.map((h) => ({ player: h.player, count: championCount(h, champion), games: h.games }));
+  return {
+    champion,
+    earlierBans,
+    opponentPriorUsage: usage.filter((u) => u.count > 0).sort((a, b) => b.count - a.count),
+    opponentZeroUsage: usage.filter((u) => u.count === 0),
+    opponentMissingHistory: opponentHistories.filter((h) => h.games === 0).map((h) => h.player),
+  };
 }
 
 /**
@@ -143,19 +182,7 @@ export function collectDenialEvidence(
   earlierGames: GameDraft[],
   opponentHistories: PlayerHistory[],
 ): DenialEvidence[] {
-  return plan.slots.map((slot) => {
-    const key = championKey(slot.champion);
-    const earlierBans = earlierGames.flatMap((g) =>
-      g.actions
-        .filter((a) => a.kind === 'ban' && championKey(a.champion) === key)
-        .map((a) => ({ gameNumber: g.gameNumber, slot: a.slot, teamName: a.teamName, byOpponent: a.teamId !== planTeamId })),
-    );
-    const opponentPriorUsage = opponentHistories
-      .map((h) => ({ player: h.player, count: championCount(h, slot.champion), games: h.games }))
-      .filter((u) => u.count > 0)
-      .sort((a, b) => b.count - a.count);
-    return { champion: slot.champion, earlierBans, opponentPriorUsage };
-  });
+  return plan.slots.map((slot) => collectChampionEvidence(slot.champion, planTeamId, earlierGames, opponentHistories));
 }
 
 export interface RepairCandidate {

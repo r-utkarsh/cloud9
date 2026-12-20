@@ -120,46 +120,52 @@ export interface FeedRead {
 
 /** Streams one series feed and returns only the events the draft parser needs, in source order. */
 export async function readFeedEvents(dir: string, relFile: string, options: FeedReadOptions = {}): Promise<FeedRead> {
-  const stream = fs.createReadStream(path.join(dir, relFile));
+  const file = await fs.promises.open(path.join(dir, relFile), 'r');
+  const stream = file.createReadStream();
   const input = stream.pipe(zlib.createZstdDecompress());
   const lines = readline.createInterface({ input, crlfDelay: Infinity });
+  stream.on('error', (error) => input.destroy(error));
   const out: FeedEvent[] = [];
   const stop = options.stopAfterGameEnd;
   let session = 0;
   let stopped = false;
-  for await (const line of lines) {
-    if (!line) continue;
-    const env = JSON.parse(line) as { occurredAt: string; sequenceNumber: number; events: RawEvent[] };
-    for (const ev of env.events) {
-      if (!KEEP_TYPES.has(ev.type)) continue;
-      if (ev.type === 'grid-started-feed') {
-        session++;
-        continue;
+  try {
+    for await (const line of lines) {
+      if (!line) continue;
+      const env = JSON.parse(line) as { occurredAt: string; sequenceNumber: number; events: RawEvent[] };
+      for (const ev of env.events) {
+        if (!KEEP_TYPES.has(ev.type)) continue;
+        if (ev.type === 'grid-started-feed') {
+          session++;
+          continue;
+        }
+        const game = ev.seriesStateDelta?.games?.[0];
+        out.push({
+          session: Math.max(session, 1),
+          envelopeSequence: env.sequenceNumber,
+          occurredAt: env.occurredAt,
+          eventId: ev.id,
+          type: ev.type,
+          actorId: ev.actor?.id,
+          actorName: ev.actor?.state?.name,
+          actorSide: ev.actor?.state?.side,
+          targetId: ev.target?.id,
+          targetName: ev.target?.state?.name,
+          deltaGameId: game?.id,
+          draftSequence: game?.draftActions?.[0]?.sequenceNumber,
+          revertedEventId: ev.revertedEventId,
+        });
+        if (stop && ev.type === 'series-ended-game' && Math.max(session, 1) === stop.session && ev.target?.id === stop.gameId) {
+          stopped = true;
+          break;
+        }
       }
-      const game = ev.seriesStateDelta?.games?.[0];
-      out.push({
-        session: Math.max(session, 1),
-        envelopeSequence: env.sequenceNumber,
-        occurredAt: env.occurredAt,
-        eventId: ev.id,
-        type: ev.type,
-        actorId: ev.actor?.id,
-        actorName: ev.actor?.state?.name,
-        actorSide: ev.actor?.state?.side,
-        targetId: ev.target?.id,
-        targetName: ev.target?.state?.name,
-        deltaGameId: game?.id,
-        draftSequence: game?.draftActions?.[0]?.sequenceNumber,
-        revertedEventId: ev.revertedEventId,
-      });
-      if (stop && ev.type === 'series-ended-game' && Math.max(session, 1) === stop.session && ev.target?.id === stop.gameId) {
-        stopped = true;
-        break;
-      }
+      if (stopped) break;
     }
-    if (stopped) break;
+  } finally {
+    lines.close();
+    input.destroy();
+    stream.destroy();
   }
-  lines.close();
-  stream.destroy();
   return { events: out, stoppedAtBoundary: stopped };
 }
