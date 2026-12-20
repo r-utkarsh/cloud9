@@ -1,7 +1,8 @@
-import { useEffect, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import type { FormEvent } from 'react'
 import type { BlindComparison, CompareRequest, DraftSetup, RecordedComparison, Selection, SeriesOption } from '../cli/fearless/workspace-types.ts'
 import type { Plan, PlanSlot } from '../cli/fearless/plans.ts'
+import { ChampionPicker } from './ChampionPicker'
 import { BlindView, RecordedView } from './ComparisonViews'
 import './App.css'
 
@@ -48,46 +49,73 @@ function ReferenceFooter({ reference, sample }: { reference?: { matched: number;
   </footer>
 }
 
-function RecordedResult({ request, blind, team }: { request: CompareRequest; blind: BlindComparison; team: string }) {
-  const [result, setResult] = useState<Load<RecordedComparison>>()
-  useEffect(() => {
-    const controller = new AbortController()
-    void load<RecordedComparison>('recorded', controller.signal, request).then((value) => {
-      if (!controller.signal.aborted) setResult(value)
-    })
-    return () => controller.abort()
-  }, [request])
-  if (!result) return <Loading>Loading recorded draft…</Loading>
-  if (!result.data) return <LoadError message={result.message} />
-  return <>
-    <RecordedView data={result.data} blind={blind} target={request.targetGame} team={team} />
-    <ReferenceFooter reference={result.data.reference} sample={request.seriesId === "S-1"} />
-  </>
-}
+type CompletedComparison = { request: CompareRequest; data: BlindComparison; key: string }
 
-function Results({ request, setup }: { request: CompareRequest; setup: DraftSetup }) {
-  const [result, setResult] = useState<Load<BlindComparison>>()
+function Results({ comparison, setup, stale }: { comparison: CompletedComparison; setup: DraftSetup; stale: boolean }) {
+  const { request, data } = comparison
   const [revealed, setRevealed] = useState(false)
-  useEffect(() => {
-    const controller = new AbortController()
-    void load<BlindComparison>('blind', controller.signal, request).then((value) => {
-      if (!controller.signal.aborted) setResult(value)
-    })
-    return () => controller.abort()
-  }, [request])
+  const [recorded, setRecorded] = useState<RecordedComparison>()
+  const [revealError, setRevealError] = useState<string>()
+  const [revealPending, setRevealPending] = useState(false)
+  const activeReveal = useRef<AbortController>(null)
+  const heading = useRef<HTMLHeadingElement>(null)
 
-  if (!result) return <Loading>Comparing plans…</Loading>
-  if (!result.data) return <LoadError message={result.message} />
-  return <section className="result-area" aria-label="Comparison results">
+  function showBlind() {
+    activeReveal.current?.abort()
+    activeReveal.current = null
+    setRevealPending(false)
+    setRevealError(undefined)
+    setRevealed(false)
+  }
+
+  function reveal() {
+    if (recorded) {
+      setRevealed(true)
+      return
+    }
+    if (activeReveal.current) return
+    const controller = new AbortController()
+    activeReveal.current = controller
+    setRevealPending(true)
+    setRevealError(undefined)
+    void load<RecordedComparison>('recorded', controller.signal, request).then((result) => {
+      if (controller.signal.aborted) return
+      activeReveal.current = null
+      setRevealPending(false)
+      if (result.data) {
+        setRecorded(result.data)
+        setRevealed(true)
+      } else setRevealError(result.message)
+    })
+  }
+
+  useEffect(() => () => activeReveal.current?.abort(), [])
+  useEffect(() => {
+    const current = heading.current
+    if (!current) return
+    current.focus({ preventScroll: true })
+    const reducedMotion = window.matchMedia('(prefers-reduced-motion: reduce)').matches
+    current.scrollIntoView({ block: 'start', behavior: reducedMotion ? 'instant' : 'smooth' })
+  }, [])
+
+  return <section className="result-area" aria-labelledby="results-title">
+    <header className="results-head">
+      <h2 id="results-title" ref={heading} tabIndex={-1}>Game {request.targetGame} comparison</h2>
+      <p>{data.edit.originalChampion} → {request.edit.champion} · Game {request.edit.gameNumber}, slot {request.edit.slot}{stale && <span className="previous-result"> · Previous comparison</span>}</p>
+    </header>
     <nav className="view-switch" aria-label="Draft analysis view">
-      <button type="button" aria-pressed={!revealed} onClick={() => setRevealed(false)}>Blind pre-draft</button>
-      <button type="button" aria-pressed={revealed} onClick={() => setRevealed(true)}>Reveal recorded draft</button>
+      <button type="button" aria-pressed={!revealed} onClick={showBlind}>Blind pre-draft</button>
+      <button type="button" aria-pressed={revealed} aria-busy={revealPending} onClick={reveal}>Reveal recorded draft</button>
     </nav>
-    {revealed
-      ? <RecordedResult request={request} blind={result.data} team={setup.team} />
+    {revealed && recorded
+      ? <>
+          <RecordedView data={recorded} blind={data} target={request.targetGame} team={setup.team} />
+          <ReferenceFooter reference={recorded.reference} sample={request.seriesId === "S-1"} />
+        </>
       : <>
-          <BlindView data={result.data} setup={setup} target={request.targetGame} />
-          <ReferenceFooter reference={result.data.reference} sample={request.seriesId === "S-1"} />
+          {revealError && <LoadError message={revealError} retry={reveal} />}
+          <BlindView data={data} setup={setup} target={request.targetGame} />
+          <ReferenceFooter reference={data.reference} sample={request.seriesId === "S-1"} />
         </>}
   </section>
 }
@@ -119,13 +147,27 @@ function Editor({ setup, selection, example }: { setup: DraftSetup; selection: S
   const [pick, setPick] = useState(example ? (sample ? '1:7' : '1:20') : '')
   const [replacement, setReplacement] = useState(example ? (sample ? 'Saffron' : 'Jayce') : '')
   const [plans, setPlans] = useState(() => example ? (sample ? samplePlans : examplePlans) : [emptyPlan(0), emptyPlan(1)])
-  const [run, setRun] = useState<{ number: number; request: CompareRequest }>()
+  const [comparison, setComparison] = useState<CompletedComparison>()
+  const [compareError, setCompareError] = useState<string>()
+  const [submitted, setSubmitted] = useState(false)
+  const [editedSinceComparison, setEditedSinceComparison] = useState(false)
+  const compareRequest = useRef<AbortController>(null)
   const [expanded, setExpanded] = useState(true)
   const selectedPick = setup.picks.find(({ gameNumber, slot }) => gameNumber + ':' + slot === pick)
 
+  useEffect(() => () => compareRequest.current?.abort(), [])
+
+  function markEdited() {
+    compareRequest.current?.abort()
+    compareRequest.current = null
+    setSubmitted(false)
+    setCompareError(undefined)
+    setEditedSinceComparison(true)
+  }
+
   function changePlans(next: Plan[]) {
     setPlans(next)
-    setRun(undefined)
+    markEdited()
   }
 
   function updatePlan(index: number, patch: Partial<Plan>) {
@@ -134,14 +176,31 @@ function Editor({ setup, selection, example }: { setup: DraftSetup; selection: S
 
   function compare(event: FormEvent<HTMLFormElement>) {
     event.preventDefault()
-    if (!selectedPick) return
-    setRun({
-      number: (run?.number ?? 0) + 1,
-      request: {
-        ...selection,
-        edit: { gameNumber: selectedPick.gameNumber, slot: selectedPick.slot, champion: replacement },
-        plans,
-      },
+    if (!selectedPick || compareRequest.current) return
+    const request: CompareRequest = {
+      ...selection,
+      edit: { gameNumber: selectedPick.gameNumber, slot: selectedPick.slot, champion: replacement },
+      plans,
+    }
+    const key = JSON.stringify(request)
+    if (comparison?.key === key) {
+      setEditedSinceComparison(false)
+      setCompareError(undefined)
+      return
+    }
+
+    const controller = new AbortController()
+    compareRequest.current = controller
+    setSubmitted(true)
+    setCompareError(undefined)
+    void load<BlindComparison>('blind', controller.signal, request).then((result) => {
+      if (controller.signal.aborted) return
+      compareRequest.current = null
+      setSubmitted(false)
+      if (result.data) {
+        setComparison({ request, data: result.data, key })
+        setEditedSinceComparison(false)
+      } else setCompareError(result.message)
     })
   }
 
@@ -152,13 +211,12 @@ function Editor({ setup, selection, example }: { setup: DraftSetup; selection: S
           <h2 id="workspace-title">{setup.team} <span className="versus">vs</span> {setup.opponent}</h2>
           <p>Game {selection.targetGame} comparison{setup.patch && ' · Patch ' + setup.patch}</p>
         </div>
-        {run && <button className="secondary-button" type="button" aria-expanded={expanded} onClick={() => setExpanded(!expanded)}>{expanded ? 'Hide editor' : 'Edit scenario'}</button>}
+        {comparison && <button className="secondary-button" type="button" aria-expanded={expanded} onClick={() => setExpanded(!expanded)}>{expanded ? 'Hide editor' : 'Edit scenario'}</button>}
       </header>
       {expanded && <form onSubmit={compare}>
-        <datalist id="champions">{setup.champions.map((champion) => <option key={champion} value={champion} />)}</datalist>
         <div className="edit-fields">
           <label>Earlier pick
-            <select aria-label="Earlier pick" required value={pick} onChange={(event) => { setPick(event.target.value); setRun(undefined) }}>
+            <select aria-label="Earlier pick" required value={pick} onChange={(event) => { setPick(event.target.value); markEdited() }}>
               <option value="">Choose a pick</option>
               {setup.picks.map((item) => {
                 const key = item.gameNumber + ':' + item.slot
@@ -166,11 +224,12 @@ function Editor({ setup, selection, example }: { setup: DraftSetup; selection: S
               })}
             </select>
           </label>
-          <label>Replacement champion
-            <input list="champions" required maxLength={100} value={replacement} placeholder="Type a champion" onChange={(event) => { setReplacement(event.target.value); setRun(undefined) }} />
-          </label>
+          <ChampionPicker label="Replacement champion" champions={setup.champions} value={replacement} onChange={(value) => {
+            setReplacement(value)
+            markEdited()
+          }} />
         </div>
-        {setup.championCatalog === 'dataset-observed' && <p className="field-note">Champion suggestions come from the GRID dataset. A local Data Dragon list enables patch-specific names.</p>}
+        {!sample && setup.championCatalog === 'dataset-observed' && <p className="field-note">Champion suggestions come from the GRID dataset. A local Data Dragon list enables patch-specific names.</p>}
         <div className="editor-plans">
           {plans.map((plan, index) => (
             <fieldset key={plan.id} className="editor-plan">
@@ -196,9 +255,7 @@ function Editor({ setup, selection, example }: { setup: DraftSetup; selection: S
                       {roles.map((role) => <option key={role}>{role}</option>)}
                     </select>
                   </label>
-                  <label>Champion
-                    <input list="champions" required maxLength={100} value={slot.champion} placeholder="Type a champion" onChange={(event) => update({ champion: event.target.value })} />
-                  </label>
+                  <ChampionPicker label="Champion" champions={setup.champions} value={slot.champion} onChange={(champion) => update({ champion })} />
                 </div>
               })}
               <div className="assignment-actions">
@@ -212,28 +269,53 @@ function Editor({ setup, selection, example }: { setup: DraftSetup; selection: S
         <div className="editor-actions">
           <p className="field-note">Roles are coach-stated. The comparison opens with Game {selection.targetGame} hidden.</p>
           {plans.length < 6 && <button type="button" className="secondary-button" onClick={() => changePlans([...plans, emptyPlan(plans.length)])}>Add plan</button>}
-          <button type="submit" className="primary-button">Compare plans</button>
+          <button type="submit" className="primary-button" aria-busy={submitted} aria-disabled={submitted}>Compare plans</button>
         </div>
       </form>}
-      {!expanded && run && <p className="field-note">Game {run.request.edit.gameNumber} slot {run.request.edit.slot} · {selectedPick?.champion} → {run.request.edit.champion}</p>}
+      {!expanded && comparison && <p className="field-note">Game {comparison.request.edit.gameNumber} slot {comparison.request.edit.slot} · {comparison.data.edit.originalChampion} → {comparison.request.edit.champion}</p>}
     </section>
-    {run && <Results key={run.number} request={run.request} setup={setup} />}
+    {compareError && <LoadError message={compareError} />}
+    {comparison && <Results key={comparison.key} comparison={comparison} setup={setup} stale={editedSinceComparison} />}
   </>
 }
 
-function Setup({ selection, example }: { selection: Selection; example: boolean }) {
-  const [result, setResult] = useState<Load<DraftSetup>>()
+function Setup({ selection, example, version }: { selection: Selection; example: boolean; version: number }) {
   const [attempt, setAttempt] = useState(0)
+  const [loaded, setLoaded] = useState<{ key: string; selection: Selection; example: boolean; data: DraftSetup }>()
+  const [failure, setFailure] = useState<{ key: string; message: string }>()
+  const requestKey = JSON.stringify([selection, version, attempt])
+  const pending = loaded?.key !== requestKey && failure?.key !== requestKey
+  const [noticeKey, setNoticeKey] = useState<string>()
+
   useEffect(() => {
     const controller = new AbortController()
     void load<DraftSetup>('setup', controller.signal, selection).then((value) => {
-      if (!controller.signal.aborted) setResult(value)
+      if (controller.signal.aborted) return
+      if (value.data) setLoaded({ key: requestKey, selection, example, data: value.data })
+      else setFailure({ key: requestKey, message: value.message })
     })
     return () => controller.abort()
-  }, [selection, attempt])
-  if (!result) return <Loading>Loading earlier picks and team roster…</Loading>
-  if (!result.data) return <LoadError message={result.message} retry={() => { setResult(undefined); setAttempt(attempt + 1) }} />
-  return <Editor setup={result.data} selection={selection} example={example} />
+  }, [selection, example, requestKey])
+
+  useEffect(() => {
+    if (!pending) return
+    const timer = window.setTimeout(() => setNoticeKey(requestKey), 400)
+    return () => window.clearTimeout(timer)
+  }, [pending, requestKey])
+
+  return <div className="setup-content">
+    <p className="setup-notice" role="status">
+      {pending && noticeKey === requestKey ? (loaded ? 'Updating draft setup…' : 'Loading earlier picks and team roster…') : ''}
+    </p>
+    {failure?.key === requestKey && (
+      <LoadError message={failure.message} retry={() => setAttempt((current) => current + 1)} />
+    )}
+    {loaded && (
+      <div className="setup-editor" inert={loaded.key !== requestKey} aria-busy={pending}>
+        <Editor key={loaded.key} setup={loaded.data} selection={loaded.selection} example={loaded.example} />
+      </div>
+    )}
+  </div>
 }
 
 function SeriesPicker({ series }: { series: SeriesOption[] }) {
@@ -266,7 +348,7 @@ function SeriesPicker({ series }: { series: SeriesOption[] }) {
   return <>
     <section className="panel series-picker" aria-labelledby="series-title">
       <header className="panel-head">
-        <div><h2 id="series-title">Series setup</h2><p>Choose the match, planning team, and game you want to prepare for.</p></div>
+        <div><h2 id="series-title">Series setup</h2></div>
         {showcase && caseSession && caseTeam && <button className="secondary-button" type="button" onClick={() => {
           setSearch('')
           setExample(true)
@@ -275,6 +357,7 @@ function SeriesPicker({ series }: { series: SeriesOption[] }) {
         }}>{sample ? 'Load fictional example' : 'Load Case B example'}</button>}
       </header>
       <div className="series-fields">
+        <div className="series-find">
         <label>Find a series <input type="search" placeholder="Team, event, date, or ID" value={search} onChange={(event) => setSearch(event.target.value)} /></label>
         <label>Series
           <select aria-label="Series" value={selection?.seriesId ?? ''} onChange={(event) => {
@@ -287,8 +370,9 @@ function SeriesPicker({ series }: { series: SeriesOption[] }) {
             </option>)}
           </select>
         </label>
-        {selection && chosen && session && <>
-          {chosen.sessions.length > 1 && <label>Session
+        </div>
+        <div className="series-details">
+          {selection && chosen && chosen.sessions.length > 1 && <label>Session
             <select aria-label="Session" value={selection.session} onChange={(event) => {
               const value = chosen.sessions.find(({ number }) => number === Number(event.target.value))
               if (value) select(sessionDefault(chosen.id, value))
@@ -297,23 +381,38 @@ function SeriesPicker({ series }: { series: SeriesOption[] }) {
             </select>
           </label>}
           <label>Planning team
-            <select aria-label="Planning team" value={selection.teamId} onChange={(event) => select({ ...selection, teamId: event.target.value })}>
-              {session.teams.map(({ id, name }) => <option key={id} value={id}>{name}</option>)}
+            <select aria-label="Planning team" disabled={!selection} value={selection?.teamId ?? ''} onChange={(event) => { if (selection) select({ ...selection, teamId: event.target.value }) }}>
+              {!selection && <option value="">Choose a series first</option>}
+              {session?.teams.map(({ id, name }) => <option key={id} value={id}>{name}</option>)}
             </select>
           </label>
           <label>Target game
-            <select aria-label="Target game" value={selection.targetGame} onChange={(event) => select({ ...selection, targetGame: Number(event.target.value) })}>
-              {session.targets.map((number) => <option key={number} value={number}>Game {number}</option>)}
+            <select aria-label="Target game" disabled={!selection} value={selection?.targetGame ?? ''} onChange={(event) => { if (selection) select({ ...selection, targetGame: Number(event.target.value) }) }}>
+              {!selection && <option value="">Choose a series first</option>}
+              {session?.targets.map((number) => <option key={number} value={number}>Game {number}</option>)}
             </select>
           </label>
-        </>}
+        </div>
       </div>
     </section>
-    {selection && <Setup key={JSON.stringify([selection, version])} selection={selection} example={example} />}
+    {selection && <Setup selection={selection} version={version} example={example} />}
   </>
 }
 
 function App() {
+  const [theme, setTheme] = useState(() => document.documentElement.dataset.theme === 'dark' ? 'dark' : 'light')
+
+  function toggleTheme() {
+    const next = theme === 'light' ? 'dark' : 'light'
+    document.documentElement.dataset.theme = next
+    setTheme(next)
+    try {
+      localStorage.setItem('fearless-theme', next)
+    } catch {
+      // The toggle still works when storage is disabled.
+    }
+  }
+
   const [series, setSeries] = useState<Load<SeriesOption[]>>()
   const [attempt, setAttempt] = useState(0)
   useEffect(() => {
@@ -328,15 +427,16 @@ function App() {
     <header className="masthead">
       <div className="shell brand">
         <span className="brand-mark" aria-hidden="true"><i /><i /><i /></span>
-        <span>Fearless<span className="brand-secondary"> / Draft Lab</span></span>
+        <span className="brand-name">Fearless Draft Lab</span>
         <span className="brand-game">League of Legends</span>
+        <button type="button" className="theme-toggle" aria-pressed={theme === 'dark'} onClick={toggleTheme}>Dark mode</button>
       </div>
     </header>
     <main className="shell">
       <section className="hero" aria-labelledby="workspace-heading">
         <div>
           <h1 id="workspace-heading">Draft workspace</h1>
-          <p>Change an earlier pick and see which plans are available under hard Fearless.</p>
+          <p>Change one pick. See what it opens up for the next game.</p>
         </div>
       </section>
       {!series ? <Loading>Loading the local series catalog…</Loading>
