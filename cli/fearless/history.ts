@@ -4,6 +4,10 @@ import type { GameMeta, RosterRow } from './types.ts';
 export interface ChampionCount {
   champion: string;
   count: number;
+  /** Start time (ISO) of the latest counted game on this champion. */
+  lastPlayedAt?: string;
+  /** Patch of that latest game. */
+  lastPatch?: string;
 }
 
 export interface PlayerHistory {
@@ -47,8 +51,13 @@ export function buildPlayerHistories(
     seen.add(dedupe);
     h.games++;
     const key = championKey(r.champion);
-    const c = h.champions.get(key) ?? { champion: r.champion, count: 0 };
+    const c: ChampionCount = h.champions.get(key) ?? { champion: r.champion, count: 0 };
     c.count++;
+    const game = eligible.get(r.gameId)!;
+    if (!c.lastPlayedAt || game.startedAt > c.lastPlayedAt) {
+      c.lastPlayedAt = game.startedAt;
+      c.lastPatch = game.patch || undefined;
+    }
     h.champions.set(key, c);
   }
   return result;

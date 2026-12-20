@@ -87,24 +87,37 @@ export function replaySeries(games: GameDraft[]): ReplayResult {
 export interface GameReplay {
   valid: boolean;
   conflict?: Conflict;
-  /** Actions that are legal under the given lockouts, up to the first conflict. */
+  /** Actions that are legal under the given lockouts, up to the first conflict. Freed bans are not included. */
   validActions: DraftAction[];
   /** The conflicting action and everything after it: reference evidence only. */
   referenceActions: DraftAction[];
+  /**
+   * Recorded bans of a champion that the scenario's earlier games already lock. The team would have
+   * spent that ban elsewhere, which the record cannot tell, so the ban is set aside as a deviation from
+   * the record and the replay continues instead of stopping.
+   */
+  freedBans: (DraftAction & { lockedBy: LockSource })[];
 }
 
 /** Replays a single game's actions under a fixed set of earlier-game lockouts. */
 export function replayGame(game: GameDraft, lockouts: Map<string, LockSource>): GameReplay {
   const used = new Map<string, DraftAction>();
+  const validActions: DraftAction[] = [];
+  const freedBans: GameReplay['freedBans'] = [];
   for (let i = 0; i < game.actions.length; i++) {
     const action = game.actions[i];
     const conflict = checkAction(action, game.gameNumber, lockouts, used);
+    if (conflict?.reason === 'fearless-locked' && action.kind === 'ban' && conflict.lockedBy) {
+      freedBans.push({ ...action, lockedBy: conflict.lockedBy });
+      continue;
+    }
     if (conflict) {
-      return { valid: false, conflict, validActions: game.actions.slice(0, i), referenceActions: game.actions.slice(i) };
+      return { valid: false, conflict, validActions, referenceActions: game.actions.slice(i), freedBans };
     }
     used.set(championKey(action.champion), action);
+    validActions.push(action);
   }
-  return { valid: true, validActions: [...game.actions], referenceActions: [] };
+  return { valid: true, validActions, referenceActions: [], freedBans };
 }
 
 export interface PickEdit {

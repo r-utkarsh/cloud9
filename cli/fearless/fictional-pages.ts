@@ -1,9 +1,9 @@
-﻿import { mkdtemp, rm } from 'node:fs/promises';
+import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import type { Plugin } from 'vite';
-import { writeDataset } from './sample-dataset.ts';
-import { listSeries, loadWorkspace } from './workspace.ts';
+import { DEMO_ROLES, writeDemoLeague } from './demo-league.ts';
+import { listSeries, listTeams, loadExample, loadTeamContext, loadUpcomingCatalog, loadWorkspace } from './workspace.ts';
 
 export function fictionalPages(): Plugin {
   return {
@@ -11,12 +11,18 @@ export function fictionalPages(): Plugin {
     async generateBundle() {
       const directory = await mkdtemp(join(tmpdir(), 'fearless-pages-'));
       try {
-        writeDataset(directory);
+        writeDemoLeague(directory);
         const catalog = listSeries(directory);
         const emit = (fileName: string, data: unknown) => this.emitFile({
           type: 'asset', fileName, source: JSON.stringify(data, (_key, value) => value instanceof Map ? [...value] : value),
         });
         emit('sample/series.json', catalog);
+        emit('sample/example.json', loadExample(directory));
+        emit('sample/roles.json', DEMO_ROLES);
+        emit('sample/champions.json', loadUpcomingCatalog(undefined, directory));
+        const teams = listTeams(directory);
+        emit('sample/teams.json', teams);
+        for (const team of teams) emit('sample/team_' + team.id + '.json', loadTeamContext(team.id, undefined, directory));
         for (const series of catalog) {
           for (const session of series.sessions) {
             for (const team of session.teams) {

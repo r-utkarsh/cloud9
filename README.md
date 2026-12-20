@@ -6,7 +6,7 @@ A local browser workspace for League of Legends hard Fearless draft planning. Pi
 
 [Open the hosted fictional demo](https://r-utkarsh.github.io/cloud9/). It uses the same analysis in the browser and loads the recorded draft when you reveal it. The published build uses generated fictional records.
 
-Use Node.js 24. The sample generates a temporary fictional series and uses the same browser workspace and analysis as the GRID workflow.
+Use Node.js 24. The sample generates a temporary fictional league with a five-game final and uses the same browser workspace and analysis as the GRID workflow.
 
 ```powershell
 npm.cmd ci
@@ -14,7 +14,7 @@ npm.cmd run build
 npm.cmd run demo
 ```
 
-Open http://127.0.0.1:4174/, choose **Load fictional example**, and then select **Compare plans**. Select **Reveal recorded draft** to replay the fictional third game.
+Open http://127.0.0.1:4174/ and choose **Load Game 4 example**. In the series ledger, inspect both teams’ remaining pools, open **Ban pressure** for earlier bans and candidate bans, and review the picks that locked champions in Games 1–3. Select **Compare plans** to apply the pick swap. Switch between **Original draft** and **After edit** in the ledger to see which pools change. **Reveal recorded draft** loads the fictional Game 4 replay.
 
 ## Run the workspace
 
@@ -33,7 +33,7 @@ Open the localhost URL Vite prints. Set the dataset path to your own copy. The e
 3. Select **Compare plans**. The blind result shows original and edited availability, lockout sources, and repair evidence from earlier games and pre-series player history. An illegal edit identifies the first conflict.
 4. Select **Reveal recorded draft** when you want to see the historical picks and bans replayed under the edited lockouts. If the replay hits a conflict, later slots are reference only.
 
-**Load Case B example** fills the workspace with the T1 vs Gen.G walkthrough. The same editor can then change its pick or plans.
+For a local preset, provide an example in `local-data/example.json` with a `label`, `selection`, `edit`, and `plans`. The local example and GRID files stay outside the fictional Pages build.
 
 The workspace reuses the CLI analysis. Player roles are coach-stated, and prior usage counts describe familiarity. When a local independent reference is available, the footer shows matching draft actions. The app serves results locally from your dataset and keeps the source files outside the built frontend.
 

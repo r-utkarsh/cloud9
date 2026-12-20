@@ -28,7 +28,7 @@ function seriesPlayers(rosters: RosterRow[], seriesId: string, session: number, 
   return [...refs.values()];
 }
 
-function loadChampionCatalog(dataDir: string, flag: string | undefined, earlierMeta: GameMeta[]): { catalog: ChampionCatalog; note?: string } {
+export function loadChampionCatalog(dataDir: string, flag: string | undefined, earlierMeta: Pick<GameMeta, 'patch'>[]): { catalog: ChampionCatalog; note?: string } {
   const patches = [...new Set(earlierMeta.map((g) => g.patch).filter(Boolean))];
   const file = flag ?? (patches.length === 1 ? path.join('local-data', 'champions', `${patches[0]}.json`) : undefined);
   if (file && fs.existsSync(file)) {

@@ -2,8 +2,9 @@ import { compareScenarios } from './analysis.ts';
 import { UsageError } from './args.ts';
 import { validateChampionInputs, type ChampionCatalog } from './champions.ts';
 import { playerKey, type PlayerHistory } from './history.ts';
+import { buildLedger, type Ledger, type LedgerOptions } from './ledger.ts';
 import { describeConflict } from './report.ts';
-import { replaySeries } from './rules.ts';
+import { applyEdit, replaySeries } from './rules.ts';
 import type { MetaTeam, SeriesDrafts } from './types.ts';
 import type { BlindComparison, CompareRequest, DraftSetup, RecordedComparison, Selection } from './workspace-types.ts';
 
@@ -18,6 +19,7 @@ export interface WorkspaceInput {
   catalog: ChampionCatalog;
   targetSides?: MetaTeam[];
   reference?: { matched: number; compared: number };
+  ledgerOptions?: LedgerOptions;
 }
 
 function record(value: unknown): Record<string, unknown> {
@@ -96,6 +98,19 @@ export function setupFromInput(input: WorkspaceInput): DraftSetup {
   };
 }
 
+/** The series ledger for the input's target game, from earlier games and pre-series history only. */
+export function ledgerFromInput(input: WorkspaceInput, options: LedgerOptions = {}): Ledger {
+  return buildLedger({
+    games: input.series.games.filter((game) => game.gameNumber < input.targetGame),
+    targetGame: input.targetGame,
+    planTeam: input.planTeam,
+    opponent: input.opponent,
+    planHistories: input.planHistories,
+    opponentHistories: input.opponentHistories,
+    patch: input.series.games.find((game) => game.patch)?.patch,
+  }, { ...input.ledgerOptions, ...options });
+}
+
 export function compareFromInput(request: CompareRequest, input: WorkspaceInput): BlindComparison | RecordedComparison {
   const { blind } = input;
   const history = (name: string) => input.planHistories.find((player) => playerKey(player.player) === playerKey(name));
@@ -125,7 +140,10 @@ export function compareFromInput(request: CompareRequest, input: WorkspaceInput)
   const reference = input.reference && { matched: input.reference.matched, compared: input.reference.compared };
 
   if (blind) {
+    const { games } = applyEdit(result.earlierGames, editInfo.edit);
+    const ledger = ledgerFromInput({ ...input, series: { ...input.series, games } });
     return {
+      ledger,
       edit: { originalChampion: editInfo.original.champion, locks: editInfo.locked, freed: editInfo.freed.map((source) => source.champion) },
       earlierActionsChecked: edited.replay.actionsChecked,
       opponentFirstPick: input.targetSides?.some((team) => team.id === input.opponent.id && team.side === 'blue') ?? false,
@@ -149,6 +167,7 @@ export function compareFromInput(request: CompareRequest, input: WorkspaceInput)
     })),
     actionsChecked: replay.validActions.length,
     firstConflictSlot: replay.conflict?.action.slot,
+    freedBanSlots: replay.freedBans.map((action) => action.slot),
     plans: edited.response,
     repairs: edited.repairs.flatMap(({ response }) => response ? [response] : []),
     reference,

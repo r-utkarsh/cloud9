@@ -45,6 +45,26 @@ describe('hard Fearless replay', () => {
     assert.equal(replay.validActions.length, 9);
     assert.equal(replay.referenceActions.length, 11);
   });
+
+  it('sets aside a recorded ban of an already-locked champion as a freed ban and keeps replaying', () => {
+    // G2 slot 1 (Foxes ban) bans Gale, which the edited G1 locks; the rest of G2 stays evaluable.
+    const g2 = draft(g2With({ 1: g1Champs[6] }));
+    const lockouts = replaySeries([draft(g1)]).lockouts;
+    const replay = replayGame(g2, lockouts);
+    assert.equal(replay.valid, true);
+    assert.equal(replay.conflict, undefined);
+    assert.deepEqual(replay.freedBans.map((b) => [b.slot, b.champion, b.lockedBy.gameNumber, b.lockedBy.slot]), [[1, g1Champs[6], 1, 7]]);
+    assert.equal(replay.validActions.length, 19);
+    assert.ok(!replay.validActions.some((a) => a.slot === 1));
+  });
+
+  it('still stops at a pick of an already-locked champion', () => {
+    const replay = replayGame(draft(g2With({ 1: g1Champs[6], 7: g1Champs[7] })), replaySeries([draft(g1)]).lockouts);
+    assert.equal(replay.valid, false);
+    assert.equal(replay.conflict?.action.slot, 7);
+    assert.equal(replay.freedBans.length, 1);
+    assert.equal(replay.validActions.length, 5);
+  });
 });
 
 describe('single-pick edits', () => {

@@ -1,5 +1,6 @@
+import { findingText } from './recorded-summary'
 import type { BlindComparison, DraftSetup, RecordedComparison } from '../cli/fearless/workspace-types.ts'
-import type { DenialEvidence, ResponseEvaluation, ResponseFinding } from '../cli/fearless/plans.ts'
+import type { DenialEvidence, ResponseEvaluation } from '../cli/fearless/plans.ts'
 
 function planName({ id, label }: { id: string; label: string }) {
   const name = 'Plan ' + id
@@ -134,18 +135,47 @@ const verdicts = {
   undetermined: 'Undetermined',
 } as const
 
-function findingText({ slot, action, outcome }: ResponseFinding) {
-  const at = action ? ' · Slot ' + action.slot : ''
-  switch (outcome) {
-    case 'secured': return slot.champion + ' picked by ' + action?.player + at
-    case 'denied-by-opponent-ban':
-    case 'denied-by-plan-team-ban': return slot.champion + ' banned by ' + action?.teamName + at
-    case 'denied-by-opponent-pick': return slot.champion + ' picked by ' + (action?.player ?? action?.teamName) + ' (' + action?.teamName + ')' + at
-    case 'picked-by-plan-team-other-player': return slot.champion + ' assigned to ' + action?.player + ' instead of ' + slot.player + at
-    case 'picked-by-plan-team-player-unknown': return slot.champion + ' picked by ' + action?.teamName + ' · Player unknown' + at
-    case 'untouched': return slot.champion + ' untouched'
-    case 'undetermined': return slot.champion + ' undetermined in the legal prefix'
-  }
+function DraftTeams({ data }: { data: RecordedComparison }) {
+  const teams = [...new Set(data.actions.map(({ teamName }) => teamName))]
+    .map((name) => {
+      const actions = data.actions.filter(({ teamName }) => teamName === name)
+      return { name, actions, side: actions[0].metaSide }
+    })
+    .sort((a, b) => Number(b.side === 'blue') - Number(a.side === 'blue'))
+  const decisiveBans = new Set([...data.repairs, ...data.plans]
+    .flatMap(({ findings }) => findings)
+    .filter(({ outcome, action }) => outcome.startsWith('denied-') && action?.kind === 'ban')
+    .map(({ action }) => action?.slot))
+  const isReference = (slot: number) => data.firstConflictSlot !== undefined && slot >= data.firstConflictSlot
+  const freedBans = new Set(data.freedBanSlots)
+
+  return teams.map(({ name, actions, side }) => (
+    <section className="draft-team" key={name} aria-label={name}>
+      <header>
+        <h3>{side && <span className={'team-dot ' + side} aria-hidden="true" />}{name}</h3>
+        <span className="draft-side">{side === 'blue' ? 'Blue side' : side === 'red' ? 'Red side' : 'Side unconfirmed'}</span>
+      </header>
+      <h4>Bans</h4>
+      <ul className="draft-bans">
+        {actions.filter(({ kind }) => kind === 'ban').map(({ slot, champion }) => (
+          <li key={slot} className={isReference(slot) || freedBans.has(slot) ? 'reference-row' : decisiveBans.has(slot) ? 'decisive-ban' : undefined}>
+            <span className="draft-slot">{slot}</span>{champion}
+            {isReference(slot) && <span className="draft-reference">Reference only</span>}
+            {freedBans.has(slot) && <span className="draft-reference">Freed ban</span>}
+          </li>
+        ))}
+      </ul>
+      <h4>Picks</h4>
+      <ol className="draft-picks">
+        {actions.filter(({ kind }) => kind === 'pick').map(({ slot, champion, player }) => (
+          <li key={slot} value={slot} className={isReference(slot) ? 'reference-row' : undefined}>
+            <span className="draft-slot">{slot}</span><strong>{champion}</strong><span>{player ?? 'Unknown player'}</span>
+            {isReference(slot) && <span className="draft-reference">Reference only</span>}
+          </li>
+        ))}
+      </ol>
+    </section>
+  ))
 }
 
 function ResponseRows({ results, original, plans }: { results: ResponseEvaluation[]; original?: boolean; plans: BlindComparison['plans'] }) {
@@ -157,17 +187,17 @@ function ResponseRows({ results, original, plans }: { results: ResponseEvaluatio
         <div className="repair-head">
           <div>
             <p className="eyebrow">{original ? planName(plan) : 'Plan ' + plan.id.split('-')[0]}</p>
-            <h3>{plan.slots.map((slot) => slot.champion).join(' + ')}</h3>
+            <h4>{plan.slots.map((slot) => slot.champion).join(' + ')}</h4>
           </div>
           <Badge label={played ? 'Played as planned' : verdict === 'not-denied' && assignment === 'unknown' ? 'Assignment unknown' : verdicts[verdict]} tone={tone} />
         </div>
         <ul className="findings">
           {verdict === 'blocked-before-draft' && plans.find(({ before }) => before.plan.id === plan.id.split('-')[0])?.before.slots
             .flatMap(({ lockedBy }) => lockedBy && plan.slots.some((slot) => slot.champion === lockedBy.champion) ? [
-              <li key={lockedBy.champion}>{lockedBy.champion} locked by {lockedBy.teamName} · G{lockedBy.gameNumber} slot {lockedBy.slot}</li>,
+              <li className="decisive-finding" key={lockedBy.champion}>{lockedBy.champion} locked by {lockedBy.teamName} · G{lockedBy.gameNumber} slot {lockedBy.slot}</li>,
             ] : [])}
           {findings.filter((finding) => verdict !== 'blocked-before-draft' || finding.outcome !== 'untouched').map((finding) => (
-            <li key={finding.slot.champion}>{findingText(finding)}</li>
+            <li key={finding.slot.champion} className={finding.outcome.startsWith('denied-') ? 'decisive-finding' : undefined}>{findingText(finding)}</li>
           ))}
         </ul>
       </article>
@@ -185,6 +215,7 @@ export function RecordedView({ data, blind, target, team }: { data: RecordedComp
           <p>The historical picks and bans are replayed in order under the edited earlier-game lockouts.</p>
         </div>
         <span className="side-note">{data.actionsChecked}/{data.actions.length} legal actions
+          {data.freedBanSlots.length > 0 && <small>{data.freedBanSlots.length} {data.freedBanSlots.length === 1 ? 'ban' : 'bans'} set aside</small>}
           {data.firstConflictSlot && <small>Reference only from slot {data.firstConflictSlot}</small>}
         </span>
       </div>
@@ -201,17 +232,8 @@ export function RecordedView({ data, blind, target, team }: { data: RecordedComp
 
         <section className="panel draft" aria-labelledby="draft-title">
           <h2 id="draft-title">Recorded Game {target}</h2>
-          <table>
-            <thead><tr><th scope="col">Slot</th><th scope="col">Team</th><th scope="col">Action</th><th scope="col">Champion</th></tr></thead>
-            <tbody>{data.actions.map((action) => (
-              <tr key={action.slot} className={data.firstConflictSlot && action.slot >= data.firstConflictSlot ? 'reference-row' : undefined}>
-                <td>{action.slot}</td>
-                <td><span className={'team-dot ' + (action.metaSide ?? '')} aria-label={action.metaSide} />{action.teamName}</td>
-                <td>{action.kind === 'pick' ? 'Pick' : 'Ban'}</td>
-                <td>{action.champion}{action.player && <small>{action.player}</small>}</td>
-              </tr>
-            ))}</tbody>
-          </table>
+          <p className="draft-intro">Slot numbers show the order the draft was played in.</p>
+          <DraftTeams data={data} />
         </section>
       </div>
     </>

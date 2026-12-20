@@ -1,9 +1,14 @@
 import { useEffect, useRef, useState } from 'react'
 import type { FormEvent } from 'react'
-import type { BlindComparison, CompareRequest, DraftSetup, RecordedComparison, Selection, SeriesOption } from '../cli/fearless/workspace-types.ts'
+import { isFictionalSeries, type BlindComparison, type CompareRequest, type DraftSetup, type ExampleCase, type RecordedComparison, type Selection, type SeriesOption } from '../cli/fearless/workspace-types.ts'
 import type { Plan, PlanSlot } from '../cli/fearless/plans.ts'
+import { ledgerFromInput, setupFromInput } from '../cli/fearless/workspace-core.ts'
+import type { Ledger } from '../cli/fearless/ledger.ts'
 import { ChampionPicker } from './ChampionPicker'
+import { SeriesLedger } from './SeriesLedger'
+import { reviveInput, type SerializedInput } from './workspace-input'
 import { BlindView, RecordedView } from './ComparisonViews'
+import { recordedSummary } from './recorded-summary'
 import './App.css'
 
 type Load<T> = { data: T; message?: never } | { data?: never; message: string }
@@ -110,13 +115,17 @@ function Results({ comparison, setup, stale }: { comparison: CompletedComparison
     current.scrollIntoView({ block: 'start', behavior: reducedMotion ? 'instant' : 'smooth' })
   }, [])
 
-  return <section className="result-area" aria-labelledby="results-title">
+  const summary = revealed && recorded ? recordedSummary(recorded, data) : undefined
+
+  return <section className={'result-area' + (summary ? ' result-recorded' : '')} aria-labelledby="results-title">
     <header className="results-head">
-      <p className="result-kicker">Game {request.targetGame} pre-draft outcome</p>
-      <h2 id="results-title" ref={heading} tabIndex={-1}>{comparisonHeadline(data.plans)}</h2>
+      <p className="result-kicker">Game {request.targetGame} {summary ? 'recorded outcome' : 'pre-draft outcome'}</p>
+      <h2 id="results-title" ref={heading} tabIndex={-1}>{summary?.title ?? comparisonHeadline(data.plans)}</h2>
       <p className="result-summary">
-        {data.edit.locks.map((lock) => lock.champion).join(', ')} locked for both teams from Game {request.edit.gameNumber}, slot {request.edit.slot}.
-        {data.edit.freed.length > 0 && <> The swap frees {data.edit.freed.join(', ')}.</>}
+        {summary ? summary.detail : <>
+          {data.edit.locks.map((lock) => lock.champion).join(', ')} locked for both teams from Game {request.edit.gameNumber}, slot {request.edit.slot}.
+          {data.edit.freed.length > 0 && <> The swap frees {data.edit.freed.join(', ')}.</>}
+        </>}
         {stale && <span className="previous-result"> · Previous comparison</span>}
       </p>
     </header>
@@ -127,12 +136,12 @@ function Results({ comparison, setup, stale }: { comparison: CompletedComparison
     {revealed && recorded
       ? <>
           <RecordedView data={recorded} blind={data} target={request.targetGame} team={setup.team} />
-          <ReferenceFooter reference={recorded.reference} sample={request.seriesId === "S-1"} />
+          <ReferenceFooter reference={recorded.reference} sample={isFictionalSeries(request.seriesId)} />
         </>
       : <>
           {revealError && <LoadError message={revealError} retry={reveal} />}
           <BlindView data={data} setup={setup} target={request.targetGame} />
-          <ReferenceFooter reference={data.reference} sample={request.seriesId === "S-1"} />
+          <ReferenceFooter reference={data.reference} sample={isFictionalSeries(request.seriesId)} />
         </>}
   </section>
 }
@@ -148,22 +157,11 @@ function emptyPlan(index: number): Plan {
   return { id, label: 'Plan ' + id, slots: [emptySlot(), emptySlot()] }
 }
 
-const examplePlans: Plan[] = [
-  { id: 'A', label: 'Bot comfort', slots: [{ player: 'Ruler', role: 'Bot', champion: 'Jhin' }, { player: 'Duro', role: 'Support', champion: 'Alistar' }] },
-  { id: 'B', label: 'Mid-jungle comfort', slots: [{ player: 'Chovy', role: 'Mid', champion: 'Ahri' }, { player: 'Canyon', role: 'Jungle', champion: 'Skarner' }] },
-  { id: 'C', label: 'Top-side', slots: [{ player: 'Kiin', role: 'Top', champion: 'Jayce' }, { player: 'Canyon', role: 'Jungle', champion: 'Wukong' }] },
-]
-
-const samplePlans: Plan[] = [
-  { id: 'A', label: 'Engage', slots: [{ player: 'Wren', role: 'Support', champion: 'Saffron' }, { player: 'Tor', role: 'Top', champion: 'Tundra' }] },
-  { id: 'B', label: 'Skirmish', slots: [{ player: 'Mira', role: 'Mid', champion: 'Tundra' }, { player: 'Ash', role: 'Bot', champion: 'Quince' }] },
-]
-
-function Editor({ setup, selection, example }: { setup: DraftSetup; selection: Selection; example: boolean }) {
-  const sample = selection.seriesId === 'S-1'
-  const [pick, setPick] = useState(example ? (sample ? '1:7' : '1:20') : '')
-  const [replacement, setReplacement] = useState(example ? (sample ? 'Saffron' : 'Jayce') : '')
-  const [plans, setPlans] = useState(() => example ? (sample ? samplePlans : examplePlans) : [emptyPlan(0), emptyPlan(1)])
+function Editor({ setup, selection, example, ledger }: { setup: DraftSetup; selection: Selection; example?: ExampleCase; ledger: Ledger }) {
+  const sample = isFictionalSeries(selection.seriesId)
+  const [pick, setPick] = useState(example ? example.edit.gameNumber + ':' + example.edit.slot : '')
+  const [replacement, setReplacement] = useState(example?.edit.champion ?? '')
+  const [plans, setPlans] = useState(() => example?.plans ?? [emptyPlan(0), emptyPlan(1)])
   const [comparison, setComparison] = useState<CompletedComparison>()
   const [compareError, setCompareError] = useState<string>()
   const [submitted, setSubmitted] = useState(false)
@@ -222,6 +220,7 @@ function Editor({ setup, selection, example }: { setup: DraftSetup; selection: S
   }
 
   return <>
+    <SeriesLedger original={ledger} edited={comparison?.data.ledger} stale={editedSinceComparison} />
     <section className="panel workspace" aria-labelledby="workspace-title">
       <header className="panel-head">
         <div>
@@ -296,9 +295,9 @@ function Editor({ setup, selection, example }: { setup: DraftSetup; selection: S
   </>
 }
 
-function Setup({ selection, example, version }: { selection: Selection; example: boolean; version: number }) {
+function Setup({ selection, example, version }: { selection: Selection; example?: ExampleCase; version: number }) {
   const [attempt, setAttempt] = useState(0)
-  const [loaded, setLoaded] = useState<{ key: string; selection: Selection; example: boolean; data: DraftSetup }>()
+  const [loaded, setLoaded] = useState<{ key: string; selection: Selection; example?: ExampleCase; setup: DraftSetup; ledger: Ledger }>()
   const [failure, setFailure] = useState<{ key: string; message: string }>()
   const requestKey = JSON.stringify([selection, version, attempt])
   const pending = loaded?.key !== requestKey && failure?.key !== requestKey
@@ -306,10 +305,18 @@ function Setup({ selection, example, version }: { selection: Selection; example:
 
   useEffect(() => {
     const controller = new AbortController()
-    void load<DraftSetup>('setup', controller.signal, selection).then((value) => {
+    void load<SerializedInput>('workspace', controller.signal, selection).then((value) => {
       if (controller.signal.aborted) return
-      if (value.data) setLoaded({ key: requestKey, selection, example, data: value.data })
-      else setFailure({ key: requestKey, message: value.message })
+      if (!value.data) {
+        setFailure({ key: requestKey, message: value.message })
+        return
+      }
+      try {
+        const input = reviveInput(value.data)
+        setLoaded({ key: requestKey, selection, example, setup: setupFromInput(input), ledger: ledgerFromInput(input) })
+      } catch (error) {
+        setFailure({ key: requestKey, message: error instanceof Error ? error.message : 'Draft setup could not be evaluated.' })
+      }
     })
     return () => controller.abort()
   }, [selection, example, requestKey])
@@ -329,21 +336,22 @@ function Setup({ selection, example, version }: { selection: Selection; example:
     )}
     {loaded && (
       <div className="setup-editor" inert={loaded.key !== requestKey} aria-busy={pending}>
-        <Editor key={loaded.key} setup={loaded.data} selection={loaded.selection} example={loaded.example} />
+        <Editor key={loaded.key} setup={loaded.setup} selection={loaded.selection} example={loaded.example} ledger={loaded.ledger} />
       </div>
     )}
   </div>
 }
 
-function SeriesPicker({ series }: { series: SeriesOption[] }) {
+function SeriesPicker({ series, example }: { series: SeriesOption[]; example?: ExampleCase }) {
   const [search, setSearch] = useState('')
   const [selection, setSelection] = useState<Selection>()
   const [version, setVersion] = useState(0)
-  const [example, setExample] = useState(false)
+  const [prefill, setPrefill] = useState<ExampleCase>()
   const chosen = series.find(({ id }) => id === selection?.seriesId)
   const session = chosen?.sessions.find(({ number }) => number === selection?.session)
   const sessionDefault = (seriesId: string, value: SeriesOption['sessions'][number], teamId = value.teams[0].id) => ({
-    seriesId, session: value.number, teamId, targetGame: value.targets.includes(3) ? 3 : value.targets[0],
+    seriesId, session: value.number, teamId, targetGame: isFictionalSeries(seriesId) && value.targets.includes(4)
+      ? 4 : value.targets.includes(3) ? 3 : value.targets[0],
   })
   const terms = search.toLowerCase().trim().split(/\s+/).filter(Boolean)
   const filtered = series.filter((item) => {
@@ -352,13 +360,13 @@ function SeriesPicker({ series }: { series: SeriesOption[] }) {
     return terms.every((term) => searchable.includes(term))
   })
   const options = chosen && !filtered.includes(chosen) ? [chosen, ...filtered] : filtered
-  const showcase = series.find(({ id }) => id === '2821020') ?? series.find(({ id }) => id === 'S-1')
-  const sample = showcase?.id === 'S-1'
-  const caseSession = showcase?.sessions.find(({ number, targets }) => number === 1 && targets.includes(3))
-  const caseTeam = caseSession?.teams.find(({ name }) => name === (sample ? 'Harbor Owls' : 'Gen.G Esports'))
+  const exampleAvailable = example && series.some((item) => item.id === example.selection.seriesId
+    && item.sessions.some(({ number, targets, teams }) =>
+      number === example.selection.session && targets.includes(example.selection.targetGame)
+      && teams.some(({ id }) => id === example.selection.teamId)))
 
   function select(next: Selection | undefined) {
-    setExample(false)
+    setPrefill(undefined)
     setSelection(next)
   }
 
@@ -366,12 +374,12 @@ function SeriesPicker({ series }: { series: SeriesOption[] }) {
     <section className="panel series-picker" aria-labelledby="series-title">
       <header className="panel-head">
         <div><h2 id="series-title">Series setup</h2><p>Choose the match, planning team, and game you want to prepare for.</p></div>
-        {showcase && caseSession && caseTeam && <button className="secondary-button" type="button" onClick={() => {
+        {exampleAvailable && <button className="secondary-button" type="button" onClick={() => {
           setSearch('')
-          setExample(true)
-          setVersion(version + 1)
-          setSelection(sessionDefault(showcase.id, caseSession, caseTeam.id))
-        }}>{sample ? 'Load fictional example' : 'Load Case B example'}</button>}
+          setPrefill(example)
+          setVersion((current) => current + 1)
+          setSelection(example.selection)
+        }}>{example.label}</button>}
       </header>
       <div className="series-fields">
         <div className="series-find">
@@ -412,7 +420,7 @@ function SeriesPicker({ series }: { series: SeriesOption[] }) {
         </div>
       </div>
     </section>
-    {selection && <Setup selection={selection} version={version} example={example} />}
+    {selection && <Setup selection={selection} version={version} example={prefill} />}
   </>
 }
 
@@ -431,11 +439,15 @@ function App() {
   }
 
   const [series, setSeries] = useState<Load<SeriesOption[]>>()
+  const [example, setExample] = useState<ExampleCase>()
   const [attempt, setAttempt] = useState(0)
   useEffect(() => {
     const controller = new AbortController()
     void load<SeriesOption[]>('series', controller.signal).then((value) => {
       if (!controller.signal.aborted) setSeries(value)
+    })
+    void load<ExampleCase | null>('example', controller.signal).then((value) => {
+      if (!controller.signal.aborted) setExample(value.data ?? undefined)
     })
     return () => controller.abort()
   }, [attempt])
@@ -457,7 +469,7 @@ function App() {
         </div>
       </section>
       {!series ? <Loading>Loading the local series catalog…</Loading>
-        : series.data ? <SeriesPicker series={series.data} />
+        : series.data ? <SeriesPicker series={series.data} example={example} />
         : <LoadError message={series.message} retry={() => { setSeries(undefined); setAttempt(attempt + 1) }} />}
     </main>
   </>

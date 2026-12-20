@@ -2,7 +2,7 @@ import react from '@vitejs/plugin-react'
 import { defineConfig, type Connect, type Plugin } from 'vite'
 import type { IncomingMessage } from 'node:http'
 import { UsageError } from './cli/fearless/args.ts'
-import { compareWorkspace, listSeries, loadDraftSetup } from './cli/fearless/workspace.ts'
+import { compareWorkspace, listSeries, listTeams, loadBlindWorkspace, loadDraftSetup, loadExample, loadTeamContext, loadUpcomingCatalog } from './cli/fearless/workspace.ts'
 import { readComparison, readSelection } from './cli/fearless/workspace-core.ts'
 import { fictionalPages } from './cli/fearless/fictional-pages.ts'
 
@@ -28,11 +28,30 @@ async function jsonBody(request: IncomingMessage): Promise<unknown> {
   }
 }
 
+function readTeamRequest(value: unknown): { teamId: string; before?: string } {
+  const { teamId, before } = (value && typeof value === 'object' ? value : {}) as Record<string, unknown>
+  if (typeof teamId !== 'string' || !/^[a-zA-Z0-9-]{1,40}$/.test(teamId)) throw new UsageError('Choose a valid team.')
+  if (before !== undefined && (typeof before !== 'string' || !/^\d{4}-\d{2}-\d{2}(T[\d:.]+Z)?$/.test(before))) {
+    throw new UsageError('Use a YYYY-MM-DD history cutoff.')
+  }
+  return { teamId, before: before && (before.length === 10 ? before + 'T00:00:00Z' : before) }
+}
+
+function readPatch(value: unknown): string | undefined {
+  const { patch } = (value && typeof value === 'object' ? value : {}) as Record<string, unknown>
+  if (patch === undefined) return undefined
+  if (typeof patch !== 'string' || !/^[0-9.]{1,12}$/.test(patch)) throw new UsageError('Use a patch like 16.23.')
+  return patch
+}
+
+const GET_VIEWS = ['/api/series', '/api/teams', '/api/example']
+const POST_VIEWS = ['/api/setup', '/api/blind', '/api/recorded', '/api/workspace', '/api/team', '/api/champions']
+
 function draftWorkspace(): Plugin {
   let activeRequests = 0
   const serveDraft: Connect.NextHandleFunction = (request, response, next) => {
-    const view = request.url?.split('?')[0]
-    if (view !== '/api/series' && view !== '/api/setup' && view !== '/api/blind' && view !== '/api/recorded') return next()
+    const view = request.url?.split('?')[0] ?? ''
+    if (!GET_VIEWS.includes(view) && !POST_VIEWS.includes(view)) return next()
 
     response.setHeader('Content-Type', 'application/json; charset=utf-8')
     response.setHeader('Cache-Control', 'no-store')
@@ -43,7 +62,7 @@ function draftWorkspace(): Plugin {
       response.end(JSON.stringify({ error: 'Open the draft workspace directly to use its API.' }))
       return
     }
-    const method = view === '/api/series' ? 'GET' : 'POST'
+    const method = GET_VIEWS.includes(view) ? 'GET' : 'POST'
     if (request.method !== method) {
       response.statusCode = 405
       response.setHeader('Allow', method)
@@ -53,8 +72,16 @@ function draftWorkspace(): Plugin {
 
     const respond = async () => {
       if (view === '/api/series') return listSeries()
+      if (view === '/api/teams') return listTeams()
+      if (view === '/api/example') return loadExample()
       const body = await jsonBody(request)
       if (view === '/api/setup') return loadDraftSetup(readSelection(body))
+      if (view === '/api/workspace') return loadBlindWorkspace(readSelection(body))
+      if (view === '/api/team') {
+        const { teamId, before } = readTeamRequest(body)
+        return loadTeamContext(teamId, before)
+      }
+      if (view === '/api/champions') return loadUpcomingCatalog(readPatch(body))
       return compareWorkspace(readComparison(body), view === '/api/blind')
     }
     if (activeRequests >= 4) {
@@ -65,7 +92,7 @@ function draftWorkspace(): Plugin {
     }
     activeRequests++
     void respond().then(
-      (data) => response.end(JSON.stringify(data)),
+      (data) => response.end(JSON.stringify(data, (_key, value) => value instanceof Map ? [...value] : value)),
       (error: unknown) => {
         if (error instanceof UsageError) {
           response.statusCode = 400

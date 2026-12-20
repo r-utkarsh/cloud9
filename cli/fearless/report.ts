@@ -165,6 +165,9 @@ function formatResponse(s: ScenarioResult, target: number): string[] {
   const r = s.responseReplay;
   if (!r) return lines;
   lines.push(`  [${s.name}] historical Game ${target} draft replayed under ${s.name} Game 1-${target - 1} lockouts: ${r.valid ? `LEGAL (${r.validActions.length} actions)` : 'INVALID'}`);
+  for (const b of r.freedBans) {
+    lines.push(`    freed ban: ${describeAction(b)} bans ${b.champion}, already locked by ${describeLock(b.lockedBy)}; set aside as a deviation from the record (the team would have banned something else) and the replay continues`);
+  }
   if (r.conflict) {
     lines.push(`    first conflict: ${describeConflict(r.conflict)}`);
     lines.push(`    slots ${r.conflict.action.slot}-${r.conflict.action.slot + r.referenceActions.length - 1} are reference evidence only, not a valid counterfactual.`);
