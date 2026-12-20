@@ -51,6 +51,18 @@ function ReferenceFooter({ reference, sample }: { reference?: { matched: number;
 
 type CompletedComparison = { request: CompareRequest; data: BlindComparison; key: string }
 
+function comparisonHeadline(plans: BlindComparison['plans']) {
+  const blocked = plans.filter(({ before }) => !before.available)
+  const available = plans.filter(({ before }) => before.available)
+  if (blocked.length === 0) return 'All plans are open.'
+  if (available.length === 0) return 'All plans are blocked.'
+  if (blocked.length === 1 && available.length === 1) {
+    const open = available[0]
+    return `Plan ${blocked[0].before.plan.id} is blocked. Plan ${open.before.plan.id} ${open.originalAvailable ? 'stays open' : 'opens up'}.`
+  }
+  return `${blocked.length} ${blocked.length === 1 ? 'plan is' : 'plans are'} blocked. ${available.length} ${available.length === 1 ? 'is' : 'are'} open.`
+}
+
 function Results({ comparison, setup, stale }: { comparison: CompletedComparison; setup: DraftSetup; stale: boolean }) {
   const { request, data } = comparison
   const [revealed, setRevealed] = useState(false)
@@ -100,8 +112,13 @@ function Results({ comparison, setup, stale }: { comparison: CompletedComparison
 
   return <section className="result-area" aria-labelledby="results-title">
     <header className="results-head">
-      <h2 id="results-title" ref={heading} tabIndex={-1}>Game {request.targetGame} comparison</h2>
-      <p>{data.edit.originalChampion} → {request.edit.champion} · Game {request.edit.gameNumber}, slot {request.edit.slot}{stale && <span className="previous-result"> · Previous comparison</span>}</p>
+      <p className="result-kicker">Game {request.targetGame} pre-draft outcome</p>
+      <h2 id="results-title" ref={heading} tabIndex={-1}>{comparisonHeadline(data.plans)}</h2>
+      <p className="result-summary">
+        {data.edit.locks.map((lock) => lock.champion).join(', ')} locked for both teams from Game {request.edit.gameNumber}, slot {request.edit.slot}.
+        {data.edit.freed.length > 0 && <> The swap frees {data.edit.freed.join(', ')}.</>}
+        {stale && <span className="previous-result"> · Previous comparison</span>}
+      </p>
     </header>
     <nav className="view-switch" aria-label="Draft analysis view">
       <button type="button" aria-pressed={!revealed} onClick={showBlind}>Blind pre-draft</button>
@@ -348,7 +365,7 @@ function SeriesPicker({ series }: { series: SeriesOption[] }) {
   return <>
     <section className="panel series-picker" aria-labelledby="series-title">
       <header className="panel-head">
-        <div><h2 id="series-title">Series setup</h2></div>
+        <div><h2 id="series-title">Series setup</h2><p>Choose the match, planning team, and game you want to prepare for.</p></div>
         {showcase && caseSession && caseTeam && <button className="secondary-button" type="button" onClick={() => {
           setSearch('')
           setExample(true)
@@ -427,7 +444,7 @@ function App() {
     <header className="masthead">
       <div className="shell brand">
         <span className="brand-mark" aria-hidden="true"><i /><i /><i /></span>
-        <span className="brand-name">Fearless Draft Lab</span>
+        <span className="brand-name">Fearless<span> / Draft Lab</span></span>
         <span className="brand-game">League of Legends</span>
         <button type="button" className="theme-toggle" aria-pressed={theme === 'dark'} onClick={toggleTheme}>Dark mode</button>
       </div>

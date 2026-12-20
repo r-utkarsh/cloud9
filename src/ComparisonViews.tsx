@@ -68,7 +68,7 @@ export function BlindView({ data, setup, target }: { data: BlindComparison; setu
               <div key={lock.champion}><dt>Edited pick</dt><dd>{lock.player ? lock.player + ' · ' : ''}{data.edit.originalChampion} → {lock.champion}</dd></div>
             ))}
             {blocked.length > 0 && <div><dt>Blocked plans</dt><dd>{blocked.map(({ before }) => planName(before.plan)).join(', ')}</dd></div>}
-            {freed.length > 0 && <div><dt>Freed by edit</dt><dd>{freed.join(', ')}</dd></div>}
+            {freed.length > 0 && <div><dt>Freed by edit</dt><dd className="freed">{freed.join(', ')}</dd></div>}
           </dl>
           <p className="lock-foot">Under hard Fearless, a champion picked in a completed game is locked for both teams.</p>
         </section>
@@ -102,7 +102,14 @@ export function BlindView({ data, setup, target }: { data: BlindComparison; setu
             <article className="panel plan" key={before.plan.id}>
               <div className="panel-head"><p className="eyebrow">{planName(before.plan)}</p><Badge label={before.available ? 'Available' : 'Blocked'} tone={before.available ? 'teal' : 'red'} /></div>
               <h3>{before.plan.slots.map((slot) => slot.champion).join(' + ')}</h3>
-              <p>{before.slots.map(({ slot, priorCount, priorGames }) => slot.player + ' ' + priorCount + '/' + priorGames).join(' · ')}</p>
+              <ul className="plan-lineup">
+                {before.slots.map(({ slot, priorCount, priorGames }) => (
+                  <li key={slot.player}>
+                    <span>{slot.player} · {slot.role} · {slot.champion}</span>
+                    {priorGames > 0 && <span className="lineup-count" title="Prior games">{priorCount}/{priorGames}</span>}
+                  </li>
+                ))}
+              </ul>
               <p>Original draft: {originalAvailable ? 'available' : 'blocked'} · After edit: {before.available ? 'available' : 'blocked'}</p>
               {before.slots.flatMap(({ lockedBy }) => lockedBy ? [
                 <p key={lockedBy.champion} className="blocked-detail">{lockedBy.champion} locked by {lockedBy.teamName} · G{lockedBy.gameNumber} slot {lockedBy.slot}{lockedBy.edited ? ' · Edited pick' : ''}</p>
