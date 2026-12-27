@@ -16,11 +16,10 @@ before(async () => {
   if (!url) {
     server = await preview({
       mode: 'pages',
-      base: '/fearless-draft-lab/',
       build: { outDir: 'dist-pages' },
       preview: { host: '127.0.0.1', port: 0 },
     })
-    url = 'http://127.0.0.1:' + server.httpServer.address().port + '/fearless-draft-lab/'
+    url = 'http://127.0.0.1:' + server.httpServer.address().port + server.config.base
   }
   browser = await chromium.launch()
 })

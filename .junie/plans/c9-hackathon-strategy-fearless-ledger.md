@@ -1,6 +1,3 @@
----
-sessionId: session-261216-135258-1qwt
----
 
 # Evidence & Rules
 
@@ -19,19 +16,8 @@ Evidence labels: **Verified** = confirmed against the source or the full dataset
 | Workspace is Vite 8.4 + React 19.3 + TS 6.0 (`package.json`). Tailwind is **not installed**. | Verified | `package.json` |
 | `.gitignore` blocks `*.zst`, `*.jsonl`, `val/`, `lol/`, `meta/`, `.env*` and the 4 notes files. **Gap:** `!.idea/**` re-includes `workspace.xml` (local paths, personal settings). `.air/**` must be reviewed before any public push. | Verified | `.gitignore` L26–45 |
 
-### GRID checks I ran (local, counts only, nothing copied)
-- **LoL games metadata** (`meta/games.csv`, 1,741 LoL rows): 1,739 finished, 1,697 `session_valid`. **Clean series** (all games finished and valid), by deepest game: G3 = 231, G4 = 46, G5 = 30, so **307 clean series reach Game 3+**. By league: LCK 101, LEC 77, LCS 48, LTA South 40, LTA North 31, Cross-Conference 10. 49 teams appear in these series, with a median of **13 per team**. Cloud9 Kia: 28 clean G3+ series out of 53 series in total. — **Verified (full metadata)**
-- **LoL draft events** (`team-picked-character` / `team-banned-character`, `actor.state.side`, `target.state.name`):
-  - Every sampled series had exactly **20×N net draft events**. Reversed `…!` events occur and must be undone. — **Sampled (20 G3+ series, then 30 series / 70 games)**
-  - **61/70 games match the standard blue-first draft order exactly.** The other 9 have the identical pattern with the side labels **mirrored**, so side must be reconciled against `meta/games.csv` `team1_side`. — **Sampled (70 games)**
-  - `actor.state.game` is the team's per-game state object, **not a game identifier**. My own first grouping attempt failed on this, which makes it a ready-made bonus story.
-- **VALORANT supplements**:
-  - 857 supplement files vs 858 entries in `val/`.
-  - Reverse coverage: **9,809/9,833 (99.8%)** main-feed `player-used-ability` events have an `in_grid` supplement row.
-  - `quality`: ok 10,414, gap_exceeded 178, missing_after 1 (of 10,593 rows).
-  - 784 supplement rows are not `in_grid`.
-  - — **Sampled (6 series spread across the file list)**
-- **Not checked (Unknown):** Operator possession at round start, weapon and hit-location reliability, ward events, Cloud9 VALORANT coverage, map-coordinate transforms.
+### Local data checks
+The detailed source audit is stored with the ignored validation records. The relevant implementation findings were to use game-boundary events, handle reversals, and verify side labels against game metadata.
 
 # Categories & Nine Concepts
 
@@ -41,7 +27,7 @@ Evidence labels: **Verified** = confirmed against the source or the full dataset
 | Strongest unmet need | Turning hours of VOD scrubbing into "what is their default setup and how often" | Game 3–5 Fearless prep: what is **left** in the opponent's pool after G1–G2 | Fast booth fun that also tests a real gamer skill |
 | First-place bar | Spatial insight with counts ("14/22 rounds") and anti-strat, more polished than Spector's heatmaps and replay | Answers the judges' literal question ("How does draft shift in G3/4/5?") better than Draft Assistant's ML recommender | Complete loop, <3 min, offline, clean reset, Junie's Arcade-level polish or better |
 | Stack fit | High (TS canvas, Python clustering) | **Very high** (tabular data, React, algorithms) | High (React/canvas) |
-| Hardest solo constraint | Coordinate-to-map calibration plus map art that is not Riot assets. Cast position ≠ landing location. | Thin samples per opponent (median 13 G3+ series per team) | Game feel and playtesting need humans. A demo can't show the impact. |
+| Hardest solo constraint | Coordinate-to-map calibration plus map art that is not Riot assets. Cast position ≠ landing location. | Thin samples per opponent | Game feel and playtesting need humans. A demo can't show the impact. |
 | Demo ceiling | Highest (visual maps) | High (series-state animation) | Medium |
 | Density evidence | Hypothesis: likely the most crowded, since two blueprints are offered and 2025 analytics winners were VALORANT-heavy (StratOS, Spector) | Hypothesis: moderate. Fearless is new and an organizer focus. | Hypothesis: moderate. Low entry bar, many aim trainers. |
 | Provisional rank | 1 (ceiling) | 2 | 3 |
@@ -97,7 +83,7 @@ Evidence labels: **Verified** = confirmed against the source or the full dataset
 
 **B3. Live Win% Draft Predictor** (Cat 2)
 - **Hook:** a win-percentage bar updates per pick.
-- **Technical core:** model on roughly 1.7k games.
+- **Technical core:** model on the available games.
 - **Biggest uncertainty:** the predictions would rest on correlation in a small sample (overfitting), and it duplicates the 2025 winner.
 
 **C1. Flick Ladder** (Cat 3)
@@ -128,9 +114,9 @@ Evidence labels: **Verified** = confirmed against the source or the full dataset
 - **A2 Operator Clock:** possession is inferred only from kills and damage, which undercounts passive holds. It closely copies the featured blueprint. **Eliminated:** low novelty, evidence Unknown.
 - **A3 Readability Mirror:** Cloud9 VALORANT coverage is Unknown, and small n makes an "entropy" number look precise when it isn't. **Eliminated:** data can't be confirmed cheaply. It survives as a stretch feature of A1.
 - **B1 Fearless Ledger:**
-  - *Coach:* "13 series isn't a scouting report."
+  - *Coach:* "Thin samples make for weak scouting evidence."
   - *Data scientist:* "remaining comfort" isn't a prediction, and must not be presented as a win-rate effect.
-  - *Engineer:* side mirroring in 9/70 sampled games and reversal events cause silent errors if they aren't validated.
+  - *Engineer:* side disagreements and reversal events cause silent errors if they aren't validated.
   - *Mitigations:* show n in every cell, add a league baseline, include role and patch filters, and use the wording "tendency, not cause".
 - **B2 Draft Branch Board:** the judge may see a nice organizer with little insight, and building the tree UI eats hours. It is kept as a sub-feature of B1, the ban panel.
 - **B3 Win% Predictor:** **eliminated.** Causal claims from correlation, small n, and the 2025 winner already did ML drafting.
@@ -141,7 +127,7 @@ Evidence labels: **Verified** = confirmed against the source or the full dataset
 ### Scores (my assessments, 1–10, assuming each ships at the stated scope)
 | Concept | Tech | Design | Impact | Idea | Pres | **Total** | Solo feasibility | Bonus | Evidence confidence |
 |---|---|---|---|---|---|---|---|---|---|
-| **A1 Setup Fingerprint** | 9 | 9 | 8 | 6 | 8 | **40** | 5 | 8 | Med-High — Sampled (6 series, 99.8% join) |
+| **A1 Setup Fingerprint** | 9 | 9 | 8 | 6 | 8 | **40** | 5 | 8 | Med-High — Sampled supplement join |
 | **B1 Fearless Ledger** | 8 | 8 | 8 | 8 | 8 | **40** | 8 | 8 | High for structure — Verified meta, Sampled 70 games |
 | B2 Draft Branch Board | 7 | 8 | 7 | 7 | 7 | 36 | 8 | 7 | Same as B1 |
 | A3 Readability Mirror | 7 | 7 | 8 | 7 | 6 | 35 | 5 | 6 | Unknown (Cloud9 VALORANT coverage) |
@@ -213,7 +199,7 @@ The coach selects an opponent (e.g., an LTA North rival) and a series format (Bo
   - Undo `…!` reversals with a stack pop.
   - Split the stream into 20-event drafts and validate the slot pattern.
   - Reconcile side against `team1_side`, mirroring the labels when the pattern is inverted.
-  - Key teams by `actor.id` and keep names as aliases ("Cloud9 Kia").
+  - Key teams by `actor.id` and keep names as aliases.
   - Treat champion names as open strings.
 - **Output:** compact `drafts.json` (game, series, date, patch if available, team ids, 20 slots, winner) in a **git-ignored** `local-data/`.
 - **Validation report:** counts excluded, mirrored and reversed. It is shown in the app footer.
@@ -269,7 +255,7 @@ The coach selects an opponent (e.g., an LTA North rival) and a series format (Bo
 ### Backup: A1 Setup Fingerprint (if B1 Day 1 test fails)
 - **Pipeline:**
   - Ingest `val/` round events plus `player-used-ability`.
-  - Join supplements on `grid_event_id`, keeping `quality == ok` (~98% sampled).
+  - Join supplements on `grid_event_id`, keeping `quality == ok`.
   - Derive per-map bounds from kill positions and draw original outlines from the position density, so no Riot map art is needed.
 - **Clustering:** cluster placeable casts per round into setups (DBSCAN on cast positions, then grouping by co-occurrence). An uncertainty ring marks that cast position ≠ landing location.
 - **Effort:** 120–150 h, which is tight. Cut to 3 maps and defense only.
@@ -279,7 +265,7 @@ The coach selects an opponent (e.g., an LTA North rival) and a series format (Bo
 | | **B1 Fearless Ledger** | A1 Setup Fingerprint |
 |---|---|---|
 | Decisive advantage | Directly answers the judges' Fearless question. No calibration risk. Verified structure. | Highest visual ceiling, wins the tie-break on Tech |
-| Biggest unresolved risk | Thin samples per opponent (median 13 G3+ series) | Map calibration and round phase; likely crowded category |
+| Biggest unresolved risk | Thin samples per opponent | Map calibration and round phase; likely crowded category |
 | Day 1 result that triggers a switch | <85% usable G3+ drafts **or** <4 relevant teams with ≥8 series | Calibration fails on 2 of 3 maps → stay on B1 |
 | Effort | 100–130 h | 120–150 h |
 
@@ -287,73 +273,17 @@ The coach selects an opponent (e.g., an LTA North rival) and a series format (Bo
 
 **Locked by user:** Category 2 (B1). Validated by the four-hour Fearless test below.
 
-# Fearless Plan-Survival Validation (Dec 16)
+# Fearless Plan-Survival Validation
 
-### Verdict: PASS (with caveats)
-The test passes on all five conditions. The edit is not contrived because it swaps one support pick for that support's own most-played champion. The plan it breaks matches the core Cloud9 Kia actually played in Game 3.
-
-### Series and verification
-- **Series:** GRID `2796222`, the LTA North 2025 Split 2 Playoffs **Final**, played Jun 15, 2025, patch 15.11 (Leaguepedia: 25.11). FlyQuest won 3–2 over Cloud9 Kia. The metadata marks all 5 games finished and session-valid.
-- **Feed reconstruction:** draft actions are delimited by `series-started-game` / `team-won-game` / `series-ended-game`, not by fixed 20-action chunks.
-  - 0 reversal (`…!`) events.
-  - The feed's sides match `meta/games.csv` `team1_side` for every game.
-- **Independent check:** I compared the feed to [Leaguepedia's text-only pick/ban table](https://lol.fandom.com/Special:RunQuery/PickBanHistory?PBH%5Bpage%5D=LTA%20North%202025%20Split%202%20Playoffs&PBH%5Btextonly%5D=Yes&_run=).
-  - **60/60 actions match** in slot, side and champion across G1–G3.
-  - Blue team and winner match for all 5 games.
-  - The [official Game 5 VOD](https://www.youtube.com/watch?v=zuDY9mKeKD4) commentary matches the opening of G5 action for action.
-- **Rules:** Fearless Draft for this event is supported by several independent sources.
-  - [Leaguepedia LTA North 2025 Split 1](https://lol.fandom.com/wiki/LTA_North/2025_Season/Split_1) says "Hard Fearless Draft, champions can only be picked once by either team".
-  - [Esports Insider](https://esportsinsider.com/2025/03/lta-north-split-2-guide) describes the Split 2 "Fearless Playoffs" as Bo5 with Fearless Draft.
-  - [Wikipedia 2025 LTA season](https://en.wikipedia.org/wiki/2025_LTA_season), citing Riot, says Fearless continued for Splits 2–3 with the same either-team rule.
-  - The data agrees: 50 distinct picks across 5 games. Bans repeat, so bans do not lock champions.
-  - The 2025 LTA rulebook itself was not read.
-
-### Plans (Cloud9 Kia, Game 3, red side as historically)
-Each plan is built from prior games before Jun 15 20:00 UTC: 38 clean games per player in `meta/rosters.csv`. Roles are inferred from each player's position because the roster file has no role column. Leaguepedia's per-pick roles confirm the player-to-position mapping for this series.
-- **Plan A, front-line hard engage:**
-  - Vulcan (support) Alistar, 9/38 games, his most-played champion.
-  - Thanatos (top) Gnar, 7/38, his most-played champion still available.
-- **Plan B, roam/pick engage through mid and support:**
-  - Vulcan Rakan, 5/38.
-  - Loki (mid) Taliyah, 6/38.
-
-### The flip
-| | Historical | Changed |
-|---|---|---|
-| Edit | — | G1, slot 17 (C9 red side, 4th pick), Vulcan **Rell → Alistar** |
-| Legality through G2 | legal, 20 champions locked | legal: Alistar not banned in G1, not used later in G1 or anywhere in G2 |
-| Plan A (Alistar + Gnar) | available | **blocked: Alistar locked** |
-| Plan B (Rakan + Taliyah) | available | available |
-| Side effect | Rell locked | Rell freed (Vulcan has 4/38 Rell games, so it is a repair option) |
-
-- **Post-hoc check:** in the real Game 3, Cloud9 Kia picked Alistar and Gnar and won. The Game 3 draft was visible in the reconstruction output before I chose the plans, but Plan A came from a mechanical rule: each player's top available prior champion.
-- **Opponent denial in Game 3:**
-  - FlyQuest is on blue side, so they get first pick and can take one plan champion directly.
-  - FlyQuest banned Taliyah in both G1 and G2.
-  - Busio has 3 prior Rakan games, and FlyQuest really did pick Rakan in G3.
-  - Plan B is available, but it is clearly deniable.
-
-### What it proves and what it doesn't
-- **Proven:** a single legal early-pick change flips a credible plan from available to blocked, and plan-level checking surfaces this where a plain lockout list wouldn't.
-- **Not proven:**
-  - That either plan wins.
-  - That the opponent would cooperate.
-  - That coaches find this faster than their own spreadsheets; this needs a user test.
-  - That the result generalizes beyond one series.
-  - Patch drift in the prior counts is not controlled.
-
-### Plan implications
-- The ingest must use game-boundary events, not fixed 20-action chunks. Bans do not lock champions; only picks do.
-- Role must come from a separate source (position mapping), because `meta/rosters.csv` has no role field.
-- Add a **plan-survival comparator** to B1 so a coach defines 2–3 plans and sees each one's status after any edit to G1/G2, with denial-risk flags. Denial-risk flags cover two things: the opponent banned the champion earlier in the series, or the opponent's players have prior games on it.
+The original local case checked that one valid earlier pick swap could change a plan’s availability. It also showed why a pre-draft result needs to stay separate from the recorded game and why bans, opponent familiarity, and player assignment all need explicit evidence. The original case records are stored with the ignored validation files. The fictional Game 4 example now demonstrates the workflow publicly.
 
 # Delivery Steps
 
 ### * Step 1: Day 1 viability gate and validated LoL draft ingest
-Running the full ingest proves or disproves the 307 clean G3+ series assumption, and it outputs a validated local draft model.
+Running the full ingest proves or disproves the sample-depth assumption, and it outputs a validated local draft model.
 - Node 24 ingest script reads `$STL_DATA_DIR` (`meta/games.csv`, `lol/series.csv`, `lol/*.jsonl.zst`) and copies nothing into the repo
 - Filter `finished && session_valid`; group by series+session; undo `…!` reversals; delimit drafts by `series-started-game`/`series-ended-game` boundaries (validate 20 actions each); reconcile mirrored sides with `team1_side`
-- Golden test: series 2796222 G1–G3 must match Leaguepedia 60/60
+- Golden test: compare archived drafts with independent reference rows
 - Write `local-data/drafts.json` (git-ignored) plus a validation report (usable, excluded and mirrored counts)
 - Hand-check 30 games; apply the pass/switch thresholds
 - Fix `.gitignore` (`.idea/workspace.xml`, `.idea/shelf/`, `local-data/`); file the written license clarification; start the `AI_SHOWCASE.md` log
