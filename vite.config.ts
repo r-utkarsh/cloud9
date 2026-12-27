@@ -2,7 +2,7 @@ import react from '@vitejs/plugin-react'
 import { defineConfig, type Connect, type Plugin } from 'vite'
 import type { IncomingMessage } from 'node:http'
 import { UsageError } from './cli/fearless/args.ts'
-import { compareWorkspace, listSeries, listTeams, loadBlindWorkspace, loadDraftSetup, loadExample, loadTeamContext, loadUpcomingCatalog } from './cli/fearless/workspace.ts'
+import { compareWorkspace, listSeries, listTeams, loadBlindWorkspace, loadDraftSetup, loadExample, loadScoutReport, loadTeamContext, loadUpcomingCatalog } from './cli/fearless/workspace.ts'
 import { readComparison, readSelection } from './cli/fearless/workspace-core.ts'
 import { fictionalPages } from './cli/fearless/fictional-pages.ts'
 
@@ -31,10 +31,15 @@ async function jsonBody(request: IncomingMessage): Promise<unknown> {
 function readTeamRequest(value: unknown): { teamId: string; before?: string } {
   const { teamId, before } = (value && typeof value === 'object' ? value : {}) as Record<string, unknown>
   if (typeof teamId !== 'string' || !/^[a-zA-Z0-9-]{1,40}$/.test(teamId)) throw new UsageError('Choose a valid team.')
-  if (before !== undefined && (typeof before !== 'string' || !/^\d{4}-\d{2}-\d{2}(T[\d:.]+Z)?$/.test(before))) {
+  if (before === undefined) return { teamId }
+  if (typeof before !== 'string' || !/^\d{4}-\d{2}-\d{2}(T[\d:.]+Z)?$/.test(before)) {
     throw new UsageError('Use a YYYY-MM-DD history cutoff.')
   }
-  return { teamId, before: before && (before.length === 10 ? before + 'T00:00:00Z' : before) }
+  const cutoff = new Date(before)
+  if (!Number.isFinite(cutoff.getTime()) || cutoff.toISOString().slice(0, 10) !== before.slice(0, 10)) {
+    throw new UsageError('Use a valid history cutoff date.')
+  }
+  return { teamId, before: cutoff.toISOString() }
 }
 
 function readPatch(value: unknown): string | undefined {
@@ -45,7 +50,7 @@ function readPatch(value: unknown): string | undefined {
 }
 
 const GET_VIEWS = ['/api/series', '/api/teams', '/api/example']
-const POST_VIEWS = ['/api/setup', '/api/blind', '/api/recorded', '/api/workspace', '/api/team', '/api/champions']
+const POST_VIEWS = ['/api/setup', '/api/blind', '/api/recorded', '/api/workspace', '/api/team', '/api/champions', '/api/scouting']
 
 function draftWorkspace(): Plugin {
   let activeRequests = 0
@@ -82,6 +87,14 @@ function draftWorkspace(): Plugin {
         return loadTeamContext(teamId, before)
       }
       if (view === '/api/champions') return loadUpcomingCatalog(readPatch(body))
+      if (view === '/api/scouting') {
+        const { opponentId, before, seriesId } = (body ?? {}) as Record<string, unknown>
+        const query = readTeamRequest({ teamId: opponentId, before })
+        if (!query.before || (seriesId !== undefined && (typeof seriesId !== 'string' || !/^[a-zA-Z0-9-]{1,40}$/.test(seriesId)))) {
+          throw new UsageError('Choose a valid scouting timeframe.')
+        }
+        return loadScoutReport({ opponentId: query.teamId, before: query.before, seriesId })
+      }
       return compareWorkspace(readComparison(body), view === '/api/blind')
     }
     if (activeRequests >= 4) {
@@ -118,12 +131,13 @@ function draftWorkspace(): Plugin {
 }
 
 export default defineConfig(({ mode }) => ({
+  base: mode === 'pages' ? '/cloud9/' : '/',
   plugins: [react(), draftWorkspace(), ...(mode === 'pages' ? [fictionalPages()] : [])],
   server: {
     host: '127.0.0.1',
     cors: false,
     fs: {
-      deny: ['.env', '.env.*', '*.{crt,pem}', '**/.git/**', '**/.aws/**', '**/.codex/**', '**/.agents/**', '**/local-data/**', '**/*.zst', '**/raw_data/**', '**/meta/**', '**/lol/**'],
+      deny: ['.env', '.env.*', '*.{crt,pem}', '**/.git/**', '**/.aws/**', '**/.codex/**', '**/.agents/**', '**/local-data/**', '**/*.zst', '**/*.jsonl', '**/raw_data/**', '**/meta/**', '**/lol/**', '**/val/**', '**/val-ability-supplements/**', '**/KIRO-CHAT-HANDOFF-*.md', '**/grid_schema_verified.md', '**/cloud9_devpost_full_reference.md', '**/cloud9_gap_fill.md', '**/cloud9_rulings_and_2025.md'],
     },
   },
   preview: { host: '127.0.0.1', cors: false },
