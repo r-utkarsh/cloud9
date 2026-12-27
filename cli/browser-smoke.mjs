@@ -121,6 +121,101 @@ test('Game 4 compares, prints one sheet, then loads the recorded draft on reveal
   }
 })
 
+test('all Series Ledger tabs keep the navigation in place when switching', async () => {
+  for (const width of [1440, 390]) {
+    const mobile = width < 500
+    const page = await browser.newPage({ viewport: { width, height: 844 }, isMobile: mobile, hasTouch: mobile })
+    try {
+      await page.goto(url)
+      await page.getByRole('button', { name: 'Load Game 4 example' }).click()
+      const nav = page.getByRole('navigation', { name: 'Series ledger sections' })
+      await nav.waitFor()
+      await page.evaluate(() => document.fonts.ready)
+      await nav.getByRole('button', { name: 'Game 3+ shift' }).click()
+      await page.getByText(/^\d+\/\d+ picks$/).first().waitFor()
+      const tabs = await nav.getByRole('button').all()
+      assert.equal(tabs.length, 6)
+      for (const from of tabs) {
+        for (const to of tabs) {
+          if (from === to) continue
+          await from.click()
+          await to.evaluate((button) => window.scrollBy(0, button.getBoundingClientRect().top - 150))
+          const before = await nav.boundingBox()
+          if (mobile) await to.tap()
+          else await to.click()
+          assert.equal(await to.getAttribute('aria-pressed'), 'true')
+          const top = await nav.evaluate((element) => new Promise((resolve) => {
+            requestAnimationFrame(() => requestAnimationFrame(() => resolve(element.getBoundingClientRect().top)))
+          }))
+          assert.ok(Math.abs(top - before.y) <= 2, `Switching from ${await from.innerText()} to ${await to.innerText()} moved the tabs at ${width}px`)
+        }
+      }
+    } finally {
+      await page.close()
+    }
+  }
+})
+
+for (const section of ['Game 3+ shift', 'Evidence']) test(`${section} keeps the ledger in place while scouting loads`, { skip: published }, async () => {
+  const cases = [
+    { viewport: { width: 1440, height: 730 } },
+    { viewport: { width: 390, height: 844 } },
+    { viewport: { width: 320, height: 844 } },
+    { viewport: { width: 961, height: 844 } },
+    { viewport: { width: 320, height: 844 }, failure: true },
+    { viewport: { width: 1440, height: 900 }, failure: true },
+  ]
+  for (const { viewport, failure } of cases) {
+    const mobile = viewport.width < 500
+    const page = await browser.newPage({ viewport, isMobile: mobile, hasTouch: mobile })
+    const release = Promise.withResolvers()
+    try {
+      await page.route('**/sample/draft-study.json', async (route) => {
+        await release.promise
+        if (failure) await route.fulfill({ status: 503 })
+        else await route.continue()
+      })
+      await page.goto(url)
+      await page.getByRole('button', { name: 'Load Game 4 example' }).click()
+      const tab = page.getByRole('button', { name: section, exact: true })
+      await tab.waitFor()
+      await page.evaluate(() => document.fonts.ready)
+      await tab.evaluate((button) => window.scrollBy(0, button.getBoundingClientRect().top - 150))
+      const initialTab = await tab.boundingBox()
+
+      await tab.click()
+      const loading = page.getByRole('status').filter({ hasText: /Loading/ })
+      await loading.waitFor()
+      const editor = page.locator('.workspace')
+      const pendingEditor = await editor.boundingBox()
+      const pendingTab = await tab.boundingBox()
+
+      release.resolve()
+      await loading.waitFor({ state: 'hidden' })
+      if (failure) await page.getByRole('status').filter({ hasText: 'The fictional demo data could not load.' }).waitFor()
+      else if (section === 'Evidence') await page.locator('summary').filter({ hasText: 'Counted opponent games' }).getByText(/^\d+ games$/).waitFor()
+      else await page.getByRole('region', { name: 'Game 3 and later draft shifts' }).getByText(/^\d+\/\d+ picks$/).first().waitFor()
+      const readyEditor = await editor.boundingBox()
+      const readyTab = await tab.boundingBox()
+
+      assert.ok(Math.abs(initialTab.y - pendingTab.y) <= 2, `The ledger tab moved on click at ${viewport.width}px`)
+      assert.ok(Math.abs(pendingTab.y - readyTab.y) <= 2, `The ledger tab moved when the report arrived at ${viewport.width}px`)
+      const editorShift = Math.abs(pendingEditor.y - readyEditor.y)
+      assert.ok(editorShift <= 4, `The editor moved ${editorShift}px when the report arrived at ${viewport.width}px`)
+
+      if (section === 'Evidence' && !failure) {
+        await page.getByText('Counted opponent games', { exact: true }).click()
+        await page.locator('.scout-history details[open] li').first().waitFor()
+        await page.getByText('Counted opponent games', { exact: true }).click()
+        await page.locator('.scout-history details[open]').waitFor({ state: 'hidden' })
+      }
+    } finally {
+      release.resolve()
+      await page.close()
+    }
+  }
+})
+
 test('upcoming series respects the cutoff and rejects a locked pick on a narrow touch screen', async () => {
   const page = await browser.newPage({
     viewport: { width: 390, height: 844 },
