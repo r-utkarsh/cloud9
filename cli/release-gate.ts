@@ -1,11 +1,12 @@
 /**
  * Release gate: stops GRID-derived content (licensed for the hackathon only) from being committed or published.
  *
- *   node cli/release-gate.ts [--dist dist-pages] [--data <GRID data dir>]
+ *   node cli/release-gate.ts [--dist dist-pages] [--data <GRID data dir>] [--history]
  *
- * Structural checks (always), over tracked files (`git ls-files`) and every file in --dist: no `local-data/`,
- * no raw feeds (`*.zst`, `*.jsonl`, `events_*.json*`), no `meta/` or `lol/` data directories, no `.env*` files.
- * In --dist, every `sample/*.json` series id must be fictional and the test-fixture marker must not appear.
+ * Structural checks cover tracked and unignored source files and every file in --dist. They check for
+ * raw feeds, GRID metadata, local-data files, environment files and known local reports.
+ * In --dist, every `sample/*.json` series id must be fictional, the test-fixture marker must not appear, and text
+ * files must not contain absolute build-machine paths.
  *
  * Deny list (only when the GRID data dir exists: --data, env STL_DATA_DIR, or ../stl-hackathon-2026-grid-starter):
  * series ids from lol/series.csv, team names from meta/games.csv (case-insensitive) and player names from
@@ -20,14 +21,19 @@ import path from 'node:path';
 import { parseCsv } from './fearless/csv.ts';
 import { isFictionalSeries } from './fearless/workspace-types.ts';
 
-const USAGE = `usage: node cli/release-gate.ts [--dist <build dir>] [--data <GRID data dir>]
+const USAGE = `usage: node cli/release-gate.ts [--dist <build dir>] [--data <GRID data dir>] [--history]
   --dist  also check a build output directory (e.g. dist-pages)
   --data  GRID data dir for the deny list (default: env STL_DATA_DIR, else ../stl-hackathon-2026-grid-starter;
-          skipped with a note when absent)`;
+          skipped with a note when absent)
+  --history  check reachable local Git history for restricted files and exact GRID series IDs`;
 
 /** Test-fixture champion that only exists in the invented datasets' hidden games (cli/fearless/sample-dataset.ts). */
 const FIXTURE_MARKER = /leakmarker/gi;
+/** Absolute build-machine paths (Windows user or temp folders, Unix temp or home folders) in published files. */
+const LOCAL_PATH = /[A-Za-z]:\\\\?(?:Users|Windows)\\\\?|(?<![\w.])\/(?:tmp|home|Users|var\/folders)\/|AppData|fearless-pages-/g;
 const DATA_FILES = ['lol/series.csv', 'meta/games.csv', 'meta/rosters.csv'];
+const DATA_DIRECTORIES = new Set(['stl-hackathon-2026-grid-starter', 'raw_data', 'meta', 'lol', 'val', 'val-ability-supplements']);
+const DATA_METADATA = new Set(['series.csv', 'games.csv', 'rosters.csv', 'characters.csv', 'players.csv', 'teams.csv', 'tournaments.csv']);
 const MIN_NAME_LENGTH = 3;
 const SKIPPED_FILES = new Set(['package-lock.json']);
 const BINARY_EXTENSIONS = new Set([
@@ -75,15 +81,17 @@ export function formatFinding(f: Finding): string {
 
 /** Path rules shared by tracked files and build output. `relPath` uses forward slashes. */
 export function pathFindings(relPath: string, reportPath = relPath): Finding[] {
-  const segments = relPath.split('/');
+  const segments = relPath.toLowerCase().split('/');
   const name = segments[segments.length - 1];
   const dirs = segments.slice(0, -1);
   const findings: Finding[] = [];
   const add = (kind: string, text: string) => findings.push({ path: reportPath, kind, text });
   if (dirs.includes('local-data')) add('local-data', 'local-data/');
   if (/\.(zst|jsonl)$/i.test(name) || /^events_.*\.json/i.test(name)) add('raw-data-file', name);
-  const dataDir = dirs.find((d) => d === 'meta' || d === 'lol');
+  if (/^(drafts|recall-at-10|reference-audit)\.json$/i.test(name)) add('local-report', name);
+  const dataDir = dirs.find((d) => DATA_DIRECTORIES.has(d));
   if (dataDir) add('data-dir', `${dataDir}/`);
+  if (DATA_METADATA.has(name)) add('data-metadata', name);
   if (/^\.env/i.test(name)) add('env-file', name);
   return findings;
 }
@@ -248,6 +256,7 @@ export function scan(options: ScanOptions): ScanResult {
       if (binary) continue;
       const text = data.toString('utf8');
       findings.push(...sampleFindings(rel, reportPath, text));
+      findings.push(...textFindings(reportPath, text, [{ kind: 'local-path', regex: LOCAL_PATH }]));
       findings.push(...textFindings(reportPath, text, matchers));
     }
   }
@@ -299,12 +308,37 @@ function git(args: string[], cwd: string): string {
   }
 }
 
-function parseCliArgs(argv: string[]): { dist?: string; data?: string; help: boolean } {
-  const out: { dist?: string; data?: string; help: boolean } = { help: false };
+function scanHistory(root: string, deny?: DenyList): Finding[] {
+  const findings: Finding[] = [];
+  const seriesIds = denyMatchers({ seriesIds: deny?.seriesIds ?? new Set(), teams: new Set(), players: new Set() });
+  const seen = new Set<string>();
+  for (const commit of git(['rev-list', '--all'], root).trim().split(/\r?\n/).filter(Boolean)) {
+    for (const item of git(['ls-tree', '-r', '-z', commit], root).split('\0').filter(Boolean)) {
+      const tab = item.indexOf('\t');
+      const rel = item.slice(tab + 1);
+      const [, type, oid] = item.slice(0, tab).split(' ');
+      if (type !== 'blob' || seen.has(oid + ':' + rel)) continue;
+      seen.add(oid + ':' + rel);
+      const label = 'history ' + commit.slice(0, 10) + ':' + rel;
+      findings.push(...pathFindings(rel, label));
+      if (seriesIds.length && !BINARY_EXTENSIONS.has(path.posix.extname(rel).toLowerCase()) && !SKIPPED_FILES.has(path.posix.basename(rel))) {
+        findings.push(...textFindings(label, git(['cat-file', 'blob', oid], root), seriesIds));
+      }
+    }
+  }
+  return uniqueSorted(findings);
+}
+
+function parseCliArgs(argv: string[]): { dist?: string; data?: string; help: boolean; history: boolean } {
+  const out: { dist?: string; data?: string; help: boolean; history: boolean } = { help: false, history: false };
   for (let i = 0; i < argv.length; i++) {
     const arg = argv[i];
     if (arg === '--help' || arg === '-h') {
       out.help = true;
+      continue;
+    }
+    if (arg === '--history') {
+      out.history = true;
       continue;
     }
     const [flag, inline] = arg.startsWith('--') && arg.includes('=') ? [arg.slice(0, arg.indexOf('=')), arg.slice(arg.indexOf('=') + 1)] : [arg, undefined];
@@ -325,7 +359,7 @@ export function main(argv: string[], env: Record<string, string | undefined> = p
       return 0;
     }
     const root = path.resolve(git(['rev-parse', '--show-toplevel'], cwd).trim());
-    const tracked = git(['ls-files', '-z'], root).split('\0').filter(Boolean);
+    const tracked = [...new Set(git(['ls-files', '--cached', '--others', '--exclude-standard', '-z'], root).split('\0').filter(Boolean))];
 
     const data = resolveDataDir(args.data, env, root);
     let deny: DenyList | undefined;
@@ -343,9 +377,10 @@ export function main(argv: string[], env: Record<string, string | undefined> = p
     }
 
     const result = scan({ root, tracked, distDir: args.dist === undefined ? undefined : path.resolve(cwd, args.dist), deny });
+    if (args.history) result.findings.push(...scanHistory(root, deny));
     for (const finding of result.findings) console.log(formatFinding(finding));
     const files = new Set(result.findings.map((f) => f.path)).size;
-    const checked = `${tracked.length} tracked paths (${result.trackedScanned} searched)${args.dist === undefined ? '' : `, ${result.distFiles} dist files`}; ${denyNote}`;
+    const checked = `${tracked.length} source paths (${result.trackedScanned} searched)${args.dist === undefined ? '' : `, ${result.distFiles} dist files`}; ${denyNote}`;
     console.log(result.findings.length > 0
       ? `release-gate: FAIL - ${result.findings.length} finding(s) in ${files} file(s); ${checked}`
       : `release-gate: OK - no findings; ${checked}`);

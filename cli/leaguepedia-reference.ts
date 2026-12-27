@@ -3,7 +3,7 @@
  * Cargo tables (PicksAndBansS7 joined to ScoreboardGames). Output goes to a git-ignored path.
  * Champions are not printed, so a pre-registered target game can stay unseen until the comparison.
  *
- *   node cli/leaguepedia-reference.ts --date 2025-06-15 --team Cloud9 --out local-data/references/2796222.csv [--match <MatchId>]
+ *   node cli/leaguepedia-reference.ts --date YYYY-MM-DD --team <team> --out local-data/references/<series-id>.csv [--match <MatchId>]
  *
  * Games are grouped by Leaguepedia's MatchId. If the date and team return more than one match, the
  * script lists them (ids, teams, game numbers) and exits until --match chooses one.
@@ -27,7 +27,7 @@ async function main() {
     process.exit(1);
   }
   const next = new Date(Date.parse(`${date}T00:00:00Z`) + 86_400_000).toISOString().slice(0, 10);
-  const fields = [...SLOT_FIELDS.map(([f]) => `PB.${f}`), 'PB.Team1', 'PB.Team2', 'PB.GameId', 'PB.MatchId', 'SG.DateTime_UTC=DT', 'SG.N_GameInMatch=GN', 'SG.OverviewPage=OP'];
+  const fields = [...SLOT_FIELDS.map(([f]) => `PB.${f}`), 'PB.Team1', 'PB.Team2', 'SG.Team1=Blue', 'SG.Team2=Red', 'PB.GameId', 'PB.MatchId', 'SG.DateTime_UTC=DT', 'SG.N_GameInMatch=GN', 'SG.OverviewPage=OP'];
   const safeTeam = team.replace(/["\\]/g, '');
   const where = `SG.DateTime_UTC >= "${date}" AND SG.DateTime_UTC < "${next}" AND (PB.Team1 LIKE "%${safeTeam}%" OR PB.Team2 LIKE "%${safeTeam}%")`;
   const url = new URL('https://lol.fandom.com/api.php');

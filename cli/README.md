@@ -7,11 +7,14 @@ No dependencies beyond the repo's existing dev tooling: Node 24 runs the TypeScr
 
 ## Data
 
-GRID data is read in place from `STL_DATA_DIR` (or `--data <dir>`), never copied into the project. Independent pick/ban
-references and validation notes go to `local-data/`, which is git-ignored. Automated tests use invented teams and champions only.
+Set `STL_DATA_DIR` or pass `--data <dir>` to read the starter data in place. The derived archive, independent pick/ban
+references, and validation reports live in git-ignored `local-data/`. Automated tests use generated fixtures.
 
 ```powershell
-$env:STL_DATA_DIR = 'C:\Users\utkar\Documents\stl-hackathon-2026-grid-starter'
+$env:STL_DATA_DIR = 'C:\path\to\stl-hackathon-2026-grid-starter'
+npm.cmd run ingest
+npm.cmd run validate:recall
+npm.cmd run validate:references
 ```
 
 ## Commands
@@ -23,26 +26,19 @@ node cli/ddragon-champions.ts --patch 15.11
 node cli/ddragon-champions.ts --patch 15.16
 ```
 
-Case 1 (reference case, series 2796222):
+Run the fictional Game 4 example from the CLI:
 
 ```powershell
-node cli/leaguepedia-reference.ts --date 2025-06-15 --team Cloud9 --out local-data/references/2796222.csv
-npm run fearless -- compare --series 2796222 --team "Cloud9 Kia" --edit "G1:17=Alistar" `
-  --plan "A;Front-line hard engage;Vulcan/support/Alistar,Thanatos/top/Gnar" `
-  --plan "B;Roam/pick engage;Vulcan/support/Rakan,Loki/mid/Taliyah" `
-  --reference local-data/references/2796222.csv
+node --input-type=module -e "import { writeDemoLeague } from './cli/fearless/demo-league.ts'; writeDemoLeague('local-data/fictional-cli')"
+npm.cmd run fearless -- compare --data local-data/fictional-cli --series DEMO-FINAL --team "Harbor Owls" `
+  --target-game 4 --edit "G1:7=Fiora" `
+  --plan "A;Side-lane pressure;Tidewall/top/Fiora,Gullwing/jungle/Vi" `
+  --plan "B;Front-to-back engage;Tidewall/top/K'Sante,Halyard/support/Rakan" --blind
 ```
 
-Case 2 (pre-registered validation, series 2842357). Run the blind commands first, before looking at Game 3:
+Use `--reference` with an independently checked CSV named after the local series ID. The reference audit discovers these files in `local-data/`. Start with `--blind` when testing a plan before seeing the target game.
 
-```powershell
-node cli/leaguepedia-reference.ts --date 2025-08-16 --team Cloud9 --out local-data/references/2842357.csv
-npm run fearless -- inspect --series 2842357 --team "Cloud9 Kia" --blind --reference local-data/references/2842357.csv
-npm run fearless -- compare --series 2842357 --team "Cloud9 Kia" --edit "G1:19=Rakan" `
-  --plan "A;Engage support + top carry;Vulcan/support/Rakan,Thanatos/top/Ambessa" `
-  --plan "B;Jungle-mid skirmish;Blaber/jungle/Vi,Loki/mid/Yone" --blind
-# then the same compare without --blind and with --reference local-data/references/2842357.csv
-```
+To run the random-edit comparison, pass a local JSON array to `npm.cmd run validate:random-edits -- <cases.json>`. Each case has `seriesId`, `planningTeam`, and two frozen `plans` using the browser plan shape. Use `targetedEdit` with `gameNumber`, `slot`, and `champion` to include a case in the matched comparison. The command uses the local archive and writes its report under `local-data/validation/`.
 
 Checks:
 
@@ -56,7 +52,8 @@ recorded order). `--plan "ID;Label;Player/role/Champion,..."` takes two or three
 
 `leaguepedia-reference.ts` groups games by Leaguepedia `MatchId`. If the date and team return more than one match, it lists
 the matches (ids, teams, game numbers; no champions) and exits until `--match <MatchId>` picks one. The CSV carries a `match`
-column, and `--reference` rejects files that mix matches or repeat a game/slot row.
+column, and `--reference` rejects files that mix matches or repeat a game/slot row. The `side` column is each acting team's
+map side from `ScoreboardGames`; `PicksAndBansS7` lists teams in draft order, which differs from map side under First Selection.
 
 ### Champion names
 
@@ -79,17 +76,21 @@ duplicate or malformed hidden row cannot fail the run, appear in a message or re
 checks (side, kind, slot, champion, one match id, no duplicate game/slot). A row whose `game` value is not a positive integer
 is still rejected, since it cannot be shown to be hidden; the message repeats only that value. Without `--blind` the whole
 file is validated. Intentionally shown: the target game's sides from metadata (known before a draft), labelled
-`metadata only; target feed not read`. Player histories use only games that started before the series.
+`metadata only; target feed not read`. These are map sides. Draft order is not inferred from them, because under First
+Selection (2026) the blue-side team can pick second. Player histories use only games that started before the series.
 
 ## What it does
 
 - **Parse** (`fearless/parse.ts`): drafts are buffered until the next `series-started-game` and must carry that game's id in
-  `seriesStateDelta`. Reversals are undone only through `revertedEventId`; otherwise the draft is unresolved. Twenty actions,
-  10/10 picks/bans and `draftActions` sequence 1..20 are validation checks, not splitting rules. Feed sides and metadata sides
-  are kept separately and mismatches are flagged, never flipped. Games 1..N-1 must be complete, valid and in the same session.
+  `seriesStateDelta`. Reversals are undone only through `revertedEventId`. A finished draft with all ten picks verified against
+  the roster can recover omitted bans from a matching GRID game-start snapshot, or retain gaps if the remaining actions have a
+  unique slot order. An independent local reference can fill or confirm an empty ban slot when the records agree. Use `None`
+  as the champion for a confirmed empty slot in the reference CSV. Unknown bans can limit earlier pick edits and recorded
+  outcomes. An unresolved earlier game blocks preparation. Feed sides and metadata sides are kept separately and mismatches
+  are flagged. Games 1..N-1 must be valid and in the same session.
   When feed and metadata sides disagree in a game, side-dependent conclusions are withheld: drafts show `side?`, the
   reference comparison scores only kind and champion for that game (and reports which source its sides agree with), and the
-  first-pick note is INCONCLUSIVE. Lockouts and who banned or picked what are keyed by team id and still apply. In such a
+  target-side note is INCONCLUSIVE. Lockouts and who banned or picked what are keyed by team id and still apply. In such a
   game every draft row shows `side?` and the validation line names no blue/red team. Without `--blind`, `inspect` and
   `compare` use the same target-side check: `Game N sides: INCONCLUSIVE` on a conflict (no assignment printed),
   `metadata and feed agree` when both sources match, and `metadata only; not checked against the feed` otherwise.
@@ -110,5 +111,6 @@ file is validated. Intentionally shown: the target game's sides from metadata (k
   on it) apart from `no prior history (unknown)`. An earlier ban does not lock a champion, and usage is familiarity, not pick
   likelihood. Confirmed denials appear only under "against stated response". In `--blind` the warnings use only earlier
   games and pre-series history.
-- Player-champion counts come from `meta/rosters.csv` (finished, valid games before the series). Roles are coach-stated,
+- Player-champion counts come from `meta/rosters.csv` (finished, valid games before the series). Rows marked `inactive`
+  (substitutes who did not play) are ignored, and a row without a champion name does not count as a game. Roles are coach-stated,
   because rosters carry no role column, so role fit is reported as unknown. Nothing is a win prediction.
