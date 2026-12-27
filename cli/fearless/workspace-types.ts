@@ -34,9 +34,12 @@ export interface DraftSetup {
   picks: { gameNumber: number; slot: number; champion: string; teamName: string; player?: string }[];
 }
 
-export interface CompareRequest extends Selection {
-  edit: PickEdit;
+export interface PlanRequest extends Selection {
   plans: Plan[];
+}
+
+export interface CompareRequest extends PlanRequest {
+  edit?: PickEdit;
 }
 
 /** A ready-made scenario for the "Load example" button. Kept out of the UI source so no data-derived case is committed. */
@@ -69,11 +72,15 @@ export interface TeamContext {
 
 type Reference = { matched: number; compared: number } | undefined;
 
-export interface BlindComparison {
+export interface PlanComparison {
   ledger: Ledger;
-  edit: { originalChampion: string; locks: LockSource[]; freed: string[] };
+  edit?: { originalChampion: string; locks: LockSource[]; freed: string[] };
   earlierActionsChecked: number;
-  opponentFirstPick: boolean;
+  /**
+   * Target-game map sides from match metadata. Draft order is not inferred from them: since 2026,
+   * First Selection lets the team with priority take either a map side or first pick.
+   */
+  targetSides?: { blue: string; red: string };
   reference: Reference;
   plans: { before: BeforeDraftEvaluation; originalAvailable: boolean; evidence: DenialEvidence[] }[];
   repairs: {
@@ -88,7 +95,8 @@ export interface BlindComparison {
 }
 
 export interface RecordedComparison {
-  actions: Pick<DraftAction, 'slot' | 'metaSide' | 'teamName' | 'kind' | 'champion' | 'player'>[];
+  actions: Pick<DraftAction, 'slot' | 'metaSide' | 'teamName' | 'kind' | 'champion' | 'player' | 'source'>[];
+  draftNotes?: string[];
   actionsChecked: number;
   firstConflictSlot: number | undefined;
   /** Recorded bans of champions the edited scenario already locks: set aside, the replay continues. */

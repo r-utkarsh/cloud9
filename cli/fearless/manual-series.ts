@@ -14,6 +14,10 @@ export interface ManualPick { player: string; champion: string }
 export interface ManualTeamDraft { bans: string[]; picks: ManualPick[] }
 
 export interface ManualGame {
+  /**
+   * The team that drafts first (bans 1, 3, 5 and pick 1, slot order of the traditional blue side).
+   * Under First Selection (from 2026) this can be the red-side team, so it records draft order only.
+   */
   blueTeamId: string;
   winnerTeamId?: string;
   /** Keyed by team id. Up to five bans and five picks per team, in that team's draft order. */
@@ -144,6 +148,11 @@ export function manualWorkspace(
   if (!plan || !opponent) throw new Error('Choose two different teams.');
   const patch = plan.patch ?? opponent.patch;
   const { games, issues } = manualDrafts(series, { catalog, patch });
+  for (const game of games) {
+    if (!game.actions.some((action) => action.kind === 'pick') && !issues.some((issue) => issue.gameNumber === game.gameNumber)) {
+      issues.push({ gameNumber: game.gameNumber, teamId: planTeamId, kind: 'pick', index: 0, message: 'Enter at least one pick before using this game for preparation.' });
+    }
+  }
   return {
     issues,
     input: {
@@ -152,6 +161,9 @@ export function manualWorkspace(
       opponent: opponent.team,
       targetGame: games.length + 1,
       blind: true,
+      patch,
+      historyCutoff: plan.cutoff,
+      ledgerOptions: { bestOf: series.bestOf },
       planHistories: plan.players,
       opponentHistories: opponent.players,
       catalog,

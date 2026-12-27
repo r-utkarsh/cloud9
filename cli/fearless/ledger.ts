@@ -1,6 +1,7 @@
-import { playerKey, type PlayerHistory } from './history.ts';
+import { draftRecoveryNotes } from './draft-recovery.ts';
+import { onPatch, playerKey, type PlayerHistory } from './history.ts';
 import { championKey, type LockSource } from './rules.ts';
-import type { GameDraft, MetaTeam, Side } from './types.ts';
+import type { DraftAction, GameDraft, MetaTeam, Side } from './types.ts';
 
 /**
  * Series ledger: what is left for each team before Game N of a hard-Fearless series.
@@ -26,16 +27,18 @@ export interface LedgerOptions {
   bestOf?: number;
   /** Prior games on a champion before it counts as a comfort pick. Defaults to 2. */
   minGames?: number;
+  /** Limit familiarity totals to games on this patch. Earlier series picks still lock. */
+  historyPatch?: string;
   /** Coach-set roles keyed by player name (GRID rosters have no role column). */
   roles?: Record<string, Role>;
   /** How many ranked rows to keep in ban and pick lists. Defaults to 10. */
   limit?: number;
 }
 
-export interface BoardBan { slot: number; champion: string; phase: 1 | 2 }
+export interface BoardBan { slot: number; champion: string; phase?: 1 | 2; source?: DraftAction['source'] }
 export interface BoardPick { slot: number; champion: string; player?: string; role?: Role }
 export interface BoardTeam { teamId: string; teamName: string; side?: Side; bans: BoardBan[]; picks: BoardPick[] }
-export interface BoardGame { gameNumber: number; patch?: string; winnerTeamId?: string; teams: BoardTeam[] }
+export interface BoardGame { gameNumber: number; patch?: string; winnerTeamId?: string; teams: BoardTeam[]; draftNotes?: string[] }
 
 export interface PoolEntry {
   champion: string;
@@ -116,6 +119,7 @@ export interface Ledger {
   gamesAfterTarget: number;
   minGames: number;
   patch?: string;
+  historyPatch?: string;
   board: BoardGame[];
   locked: LockSource[];
   pools: [TeamPools, TeamPools];
@@ -127,8 +131,43 @@ export interface Ledger {
   pickValues: PickValue[];
 }
 
+/**
+ * A combined share is a sum of count / games fractions. Floating-point sums of equal totals can differ
+ * (4/85 + 7/85 ends 3e-17 below 11/85), so rankings and the high-use threshold compare exact fractions.
+ */
+export interface Fraction { num: bigint; den: bigint }
+
+const ZERO: Fraction = { num: 0n, den: 1n };
+const HIGH_SHARE_FRACTION: Fraction = { num: 15n, den: 100n };
+
 /** A share at or above this marks a champion as a meaningful part of a player's games. */
-export const HIGH_SHARE = 0.15;
+export const HIGH_SHARE = Number(HIGH_SHARE_FRACTION.num) / Number(HIGH_SHARE_FRACTION.den);
+
+function gcd(a: bigint, b: bigint): bigint {
+  while (b) [a, b] = [b, a % b];
+  return a;
+}
+
+/** Adds count / games to a fraction. Zero games add nothing, as in `share`. */
+export function addShare(total: Fraction, count: number, games: number): Fraction {
+  if (!count || !games) return total;
+  const den = total.den * BigInt(games);
+  const num = total.num * BigInt(games) + BigInt(count) * total.den;
+  const divisor = gcd(num, den);
+  return { num: num / divisor, den: den / divisor };
+}
+
+function compareFractions(a: Fraction, b: Fraction): number {
+  const difference = a.num * b.den - b.num * a.den;
+  return difference > 0n ? 1 : difference < 0n ? -1 : 0;
+}
+
+const larger = (a: Fraction, b: Fraction) => (compareFractions(a, b) >= 0 ? a : b);
+const toNumber = (value: Fraction) => Number(value.num) / Number(value.den);
+
+function shareFraction(histories: PlayerHistory[], champion: string): Fraction {
+  return histories.reduce((sum, history) => addShare(sum, history.champions.get(championKey(champion))?.count ?? 0, history.games), ZERO);
+}
 
 function lockoutsOf(games: GameDraft[]): Map<string, LockSource> {
   const lockouts = new Map<string, LockSource>();
@@ -161,12 +200,17 @@ function buildBoard(games: GameDraft[], roles: LedgerOptions['roles']): BoardGam
     const teams = game.teams.map((team) => {
       const actions = game.actions.filter((action) => action.teamId === team.id);
       const bans = actions.filter((action) => action.kind === 'ban')
-        .map((action, i): BoardBan => ({ slot: action.slot, champion: action.champion, phase: i < 3 ? 1 : 2 }));
+        .map((action): BoardBan => ({
+          slot: action.slot, champion: action.champion,
+          ...(!game.banOrderDisputed && { phase: action.slot <= 6 ? 1 : 2 }),
+          ...(action.source && { source: action.source }),
+        }));
       const picks = actions.filter((action) => action.kind === 'pick')
         .map((action): BoardPick => ({ slot: action.slot, champion: action.champion, player: action.player, role: roleOf(roles, action.player) }));
       return { teamId: team.id, teamName: team.name, side: team.side, bans, picks };
     });
-    return { gameNumber: game.gameNumber, patch: game.patch, winnerTeamId: game.winnerTeamId, teams };
+    const draftNotes = draftRecoveryNotes(game);
+    return { gameNumber: game.gameNumber, patch: game.patch, winnerTeamId: game.winnerTeamId, teams, ...(draftNotes && { draftNotes }) };
   });
 }
 
@@ -206,18 +250,15 @@ function buildPools(team: MetaTeam, histories: PlayerHistory[], games: GameDraft
 function buildBanPressure(games: GameDraft[], input: LedgerInput, lockouts: Map<string, LockSource>): BanPressure[] {
   const byKey = new Map<string, BanPressure>();
   for (const game of games) {
-    const teamBans = new Map<string, number>();
     for (const action of game.actions) {
       if (action.kind !== 'ban') continue;
-      const index = teamBans.get(action.teamId) ?? 0;
-      teamBans.set(action.teamId, index + 1);
       const key = action.teamId + '|' + championKey(action.champion);
       const entry = byKey.get(key) ?? {
         champion: action.champion, teamId: action.teamId, teamName: action.teamName,
         games: [], firstPhaseGames: [], repeated: false, locked: lockouts.has(championKey(action.champion)),
       };
       if (!entry.games.includes(game.gameNumber)) entry.games.push(game.gameNumber);
-      if (index < 3 && !entry.firstPhaseGames.includes(game.gameNumber)) entry.firstPhaseGames.push(game.gameNumber);
+      if (!game.banOrderDisputed && action.slot <= 6 && !entry.firstPhaseGames.includes(game.gameNumber)) entry.firstPhaseGames.push(game.gameNumber);
       entry.repeated = entry.games.length > 1;
       byKey.set(key, entry);
     }
@@ -237,17 +278,19 @@ function buildBanPressure(games: GameDraft[], input: LedgerInput, lockouts: Map<
 
 function rankBans(target: TeamPools, own: PlayerHistory[], games: GameDraft[], limit: number): BanCandidate[] {
   const candidates = new Map<string, BanCandidate>();
+  const impacts = new Map<BanCandidate, Fraction>();
   for (const pool of target.players) {
     for (const entry of pool.comfort) {
       if (entry.lockedBy) continue;
       const key = championKey(entry.champion);
       const candidate = candidates.get(key) ?? { champion: entry.champion, impact: 0, affected: [], ownShare: 0, bannedEarlier: [] };
-      candidate.impact += entry.share;
+      impacts.set(candidate, addShare(impacts.get(candidate) ?? ZERO, entry.count, pool.games));
       candidate.affected.push({ player: pool.player, role: pool.role, count: entry.count, games: pool.games, remainingBefore: pool.remaining });
       candidates.set(key, candidate);
     }
   }
   for (const [key, candidate] of candidates) {
+    candidate.impact = toNumber(impacts.get(candidate)!);
     candidate.ownShare = own.reduce((sum, history) => sum + share(history, candidate.champion), 0);
     candidate.affected.sort((a, b) => b.count / b.games - a.count / a.games);
     candidate.bannedEarlier = games.flatMap((game) => game.actions
@@ -255,7 +298,7 @@ function rankBans(target: TeamPools, own: PlayerHistory[], games: GameDraft[], l
       .map((action) => ({ gameNumber: game.gameNumber, teamName: action.teamName })));
   }
   return [...candidates.values()]
-    .sort((a, b) => b.impact - a.impact || b.affected.length - a.affected.length || a.champion.localeCompare(b.champion))
+    .sort((a, b) => compareFractions(impacts.get(b)!, impacts.get(a)!) || b.affected.length - a.affected.length || a.champion.localeCompare(b.champion))
     .slice(0, limit);
 }
 
@@ -266,9 +309,10 @@ function topUser(histories: PlayerHistory[], champion: string, roles: LedgerOpti
     .sort((a, b) => b.count / b.games - a.count / a.games || a.player.localeCompare(b.player))[0];
 }
 
-export function pickKind(cost: number, denial: number): PickKind {
-  const costly = cost >= HIGH_SHARE;
-  const denying = denial >= HIGH_SHARE;
+/** Classifies a pick by each team's exact combined share against HIGH_SHARE. */
+export function pickKind(cost: Fraction, denial: Fraction): PickKind {
+  const costly = compareFractions(cost, HIGH_SHARE_FRACTION) >= 0;
+  const denying = compareFractions(denial, HIGH_SHARE_FRACTION) >= 0;
   if (costly && denying) return 'contested';
   if (denying) return 'deny';
   if (costly) return 'save';
@@ -282,17 +326,20 @@ function rankPicks(input: LedgerInput, pools: [TeamPools, TeamPools], lockouts: 
       for (const entry of player.comfort) if (!entry.lockedBy) champions.set(championKey(entry.champion), entry.champion);
     }
   }
+  const peaks = new Map<PickValue, Fraction>();
   const values = [...champions].filter(([key]) => !lockouts.has(key)).map(([, champion]): PickValue => {
-    const cost = input.planHistories.reduce((sum, history) => sum + share(history, champion), 0);
-    const denial = input.opponentHistories.reduce((sum, history) => sum + share(history, champion), 0);
-    return {
-      champion, cost, denial, kind: pickKind(cost, denial),
+    const cost = shareFraction(input.planHistories, champion);
+    const denial = shareFraction(input.opponentHistories, champion);
+    const value: PickValue = {
+      champion, cost: toNumber(cost), denial: toNumber(denial), kind: pickKind(cost, denial),
       owner: topUser(input.planHistories, champion, options.roles),
       rival: topUser(input.opponentHistories, champion, options.roles),
     };
+    peaks.set(value, larger(cost, denial));
+    return value;
   });
   return values
-    .sort((a, b) => Math.max(b.cost, b.denial) - Math.max(a.cost, a.denial) || a.champion.localeCompare(b.champion))
+    .sort((a, b) => compareFractions(peaks.get(b)!, peaks.get(a)!) || a.champion.localeCompare(b.champion))
     .slice(0, limit * 2);
 }
 
@@ -300,12 +347,18 @@ export function buildLedger(input: LedgerInput, options: LedgerOptions = {}): Le
   const bestOf = options.bestOf ?? 5;
   const minGames = options.minGames ?? 2;
   const limit = options.limit ?? 10;
+  const { historyPatch } = options;
+  const scoped = historyPatch ? {
+    ...input,
+    planHistories: input.planHistories.map((history) => onPatch(history, historyPatch)),
+    opponentHistories: input.opponentHistories.map((history) => onPatch(history, historyPatch)),
+  } : input;
   const resolved = { ...options, minGames };
   const games = input.games.filter((game) => game.gameNumber < input.targetGame).sort((a, b) => a.gameNumber - b.gameNumber);
   const lockouts = lockoutsOf(games);
   const pools: [TeamPools, TeamPools] = [
-    buildPools(input.planTeam, input.planHistories, games, lockouts, resolved),
-    buildPools(input.opponent, input.opponentHistories, games, lockouts, resolved),
+    buildPools(input.planTeam, scoped.planHistories, games, lockouts, resolved),
+    buildPools(input.opponent, scoped.opponentHistories, games, lockouts, resolved),
   ];
   return {
     targetGame: input.targetGame,
@@ -313,12 +366,13 @@ export function buildLedger(input: LedgerInput, options: LedgerOptions = {}): Le
     gamesAfterTarget: Math.max(0, bestOf - input.targetGame),
     minGames,
     patch: input.patch,
+    historyPatch,
     board: buildBoard(games, options.roles),
     locked: [...lockouts.values()],
     pools,
-    banPressure: buildBanPressure(games, input, lockouts),
-    banTargets: rankBans(pools[1], input.planHistories, games, limit),
-    exposure: rankBans(pools[0], input.opponentHistories, games, limit),
-    pickValues: rankPicks(input, pools, lockouts, options, limit),
+    banPressure: buildBanPressure(games, scoped, lockouts),
+    banTargets: rankBans(pools[1], scoped.planHistories, games, limit),
+    exposure: rankBans(pools[0], scoped.opponentHistories, games, limit),
+    pickValues: rankPicks(scoped, pools, lockouts, options, limit),
   };
 }

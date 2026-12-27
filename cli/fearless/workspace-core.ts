@@ -1,12 +1,13 @@
 import { compareScenarios } from './analysis.ts';
 import { UsageError } from './args.ts';
 import { validateChampionInputs, type ChampionCatalog } from './champions.ts';
+import { draftRecoveryNotes } from './draft-recovery.ts';
 import { playerKey, type PlayerHistory } from './history.ts';
 import { buildLedger, type Ledger, type LedgerOptions } from './ledger.ts';
 import { describeConflict } from './report.ts';
 import { applyEdit, replaySeries } from './rules.ts';
 import type { MetaTeam, SeriesDrafts } from './types.ts';
-import type { BlindComparison, CompareRequest, DraftSetup, RecordedComparison, Selection } from './workspace-types.ts';
+import type { CompareRequest, DraftSetup, PlanComparison, PlanRequest, RecordedComparison, Selection } from './workspace-types.ts';
 
 export interface WorkspaceInput {
   series: SeriesDrafts;
@@ -18,6 +19,8 @@ export interface WorkspaceInput {
   opponentHistories: PlayerHistory[];
   catalog: ChampionCatalog;
   targetSides?: MetaTeam[];
+  patch?: string;
+  historyCutoff?: string;
   reference?: { matched: number; compared: number };
   ledgerOptions?: LedgerOptions;
 }
@@ -41,21 +44,20 @@ function integer(value: unknown, min: number, max: number, label: string): numbe
   return value;
 }
 
-export function readSelection(value: unknown): Selection {
+export function readSelection(value: unknown, firstTarget = 2): Selection {
   const { seriesId, session, teamId, targetGame } = record(value);
   if (typeof seriesId !== 'string' || !/^[a-zA-Z0-9-]{1,40}$/.test(seriesId)) throw new UsageError('Choose a valid series.');
   if (typeof teamId !== 'string' || !/^[a-zA-Z0-9-]{1,40}$/.test(teamId)) throw new UsageError('Choose a valid team.');
   return {
     seriesId, teamId,
     session: integer(session, 1, 1000, 'Session'),
-    targetGame: integer(targetGame, 2, 20, 'Target game'),
+    targetGame: integer(targetGame, firstTarget, 20, 'Target game'),
   };
 }
 
-export function readComparison(value: unknown): CompareRequest {
+export function readPlanRequest(value: unknown, firstTarget = 2): PlanRequest {
   const body = record(value);
-  const selection = readSelection(body);
-  const edit = record(body.edit);
+  const selection = readSelection(body, firstTarget);
   if (!Array.isArray(body.plans) || body.plans.length < 2 || body.plans.length > 6) {
     throw new UsageError('Enter two to six plans.');
   }
@@ -73,10 +75,18 @@ export function readComparison(value: unknown): CompareRequest {
     });
     return { id, label: requiredText(plan.label, 'Plan ' + id + ' name'), slots };
   });
+  return { ...selection, plans };
+}
+
+export function readComparison(value: unknown, firstTarget = 2): CompareRequest {
+  const body = record(value);
+  const request = readPlanRequest(body, firstTarget);
+  if (body.edit === undefined) return request;
+  const edit = record(body.edit);
   return {
-    ...selection, plans,
+    ...request,
     edit: {
-      gameNumber: integer(edit.gameNumber, 1, selection.targetGame - 1, 'Edited game'),
+      gameNumber: integer(edit.gameNumber, 1, request.targetGame - 1, 'Edited game'),
       slot: integer(edit.slot, 1, 20, 'Edited slot'),
       champion: requiredText(edit.champion, 'Replacement champion'),
     },
@@ -88,7 +98,7 @@ export function setupFromInput(input: WorkspaceInput): DraftSetup {
   if (!replay.legal && replay.conflict) throw new UsageError('The earlier draft is illegal. ' + describeConflict(replay.conflict));
   return {
     team: input.planTeam.name, opponent: input.opponent.name,
-    patch: input.series.games[0]?.patch,
+    patch: input.patch ?? input.series.games[0]?.patch,
     champions: [...new Set(input.catalog.byKey.values())].sort((a, b) => a.localeCompare(b)),
     championCatalog: input.catalog.kind,
     players: input.planHistories.map((player) => player.player).sort(),
@@ -107,11 +117,17 @@ export function ledgerFromInput(input: WorkspaceInput, options: LedgerOptions = 
     opponent: input.opponent,
     planHistories: input.planHistories,
     opponentHistories: input.opponentHistories,
-    patch: input.series.games.find((game) => game.patch)?.patch,
+    patch: input.patch ?? input.series.games.find((game) => game.patch)?.patch,
   }, { ...input.ledgerOptions, ...options });
 }
 
-export function compareFromInput(request: CompareRequest, input: WorkspaceInput): BlindComparison | RecordedComparison {
+function mapSides(teams: MetaTeam[] | undefined): { blue: string; red: string } | undefined {
+  const blue = teams?.find((team) => team.side === 'blue');
+  const red = teams?.find((team) => team.side === 'red');
+  return blue && red ? { blue: blue.name, red: red.name } : undefined;
+}
+
+export function compareFromInput(request: CompareRequest, input: WorkspaceInput): PlanComparison | RecordedComparison {
   const { blind } = input;
   const history = (name: string) => input.planHistories.find((player) => playerKey(player.player) === playerKey(name));
   const checked = validateChampionInputs({ ...input.catalog, source: input.catalog.kind === 'patch-list' ? 'local patch list' : 'GRID' }, request.plans, request.edit);
@@ -119,11 +135,11 @@ export function compareFromInput(request: CompareRequest, input: WorkspaceInput)
   for (const plan of checked.plans) {
     const players = plan.slots.map((slot) => {
       const player = history(slot.player);
-      if (!player) throw new UsageError('Plan ' + plan.id + ': ' + slot.player + ' is not on ' + input.planTeam.name + ' in the earlier games.');
+      if (!player) throw new UsageError('Plan ' + plan.id + ': ' + slot.player + ' is not on the selected ' + input.planTeam.name + ' roster.');
       return player.playerId;
     });
-    if (new Set(players).size !== players.length || new Set(plan.slots.map((slot) => slot.champion)).size !== plan.slots.length) {
-      throw new UsageError('Plan ' + plan.id + ' needs distinct players and champions.');
+    if (new Set(players).size !== players.length || new Set(plan.slots.map((slot) => slot.champion)).size !== plan.slots.length || new Set(plan.slots.map((slot) => slot.role)).size !== plan.slots.length) {
+      throw new UsageError('Plan ' + plan.id + ' needs distinct players, roles, and champions.');
     }
   }
 
@@ -133,43 +149,46 @@ export function compareFromInput(request: CompareRequest, input: WorkspaceInput)
   });
   if (result.editError) throw new UsageError(result.editError);
   const { edited, editInfo, historical } = result;
-  if (!editInfo || !edited || !historical) throw new UsageError('The edit could not be evaluated for this series.');
-  if (!edited.replay.legal) {
-    throw new UsageError('This edit makes the earlier draft illegal. ' + (edited.replay.conflict ? describeConflict(edited.replay.conflict) : ''));
+  const scenario = edited ?? historical;
+  if (!scenario || !historical || (request.edit && !editInfo)) throw new UsageError('The plans could not be evaluated for this series.');
+  if (!scenario.replay.legal) {
+    const message = edited ? 'This edit makes the earlier draft illegal.' : 'The earlier draft is illegal.';
+    throw new UsageError(message + (scenario.replay.conflict ? ' ' + describeConflict(scenario.replay.conflict) : ''));
   }
   const reference = input.reference && { matched: input.reference.matched, compared: input.reference.compared };
 
   if (blind) {
-    const { games } = applyEdit(result.earlierGames, editInfo.edit);
+    const games = editInfo ? applyEdit(result.earlierGames, editInfo.edit).games : result.earlierGames;
     const ledger = ledgerFromInput({ ...input, series: { ...input.series, games } });
     return {
       ledger,
-      edit: { originalChampion: editInfo.original.champion, locks: editInfo.locked, freed: editInfo.freed.map((source) => source.champion) },
-      earlierActionsChecked: edited.replay.actionsChecked,
-      opponentFirstPick: input.targetSides?.some((team) => team.id === input.opponent.id && team.side === 'blue') ?? false,
+      edit: editInfo && { originalChampion: editInfo.original.champion, locks: editInfo.locked, freed: editInfo.freed.map((source) => source.champion) },
+      earlierActionsChecked: scenario.replay.actionsChecked,
+      targetSides: mapSides(input.targetSides),
       reference,
-      plans: edited.before.map((before, i) => ({
+      plans: scenario.before.map((before, i) => ({
         before, originalAvailable: historical.before[i].available, evidence: result.denialEvidence.get(before.plan.id) ?? [],
       })),
-      repairs: edited.repairs.map(({ before, evidence, candidate, sourcePlanId }) => ({
+      repairs: scenario.repairs.map(({ before, evidence, candidate, sourcePlanId }) => ({
         before, evidence, planId: sourcePlanId, player: candidate.replacement.player,
         freedByEdit: candidate.freedByEdit, priorCount: candidate.priorCount, priorGames: candidate.priorGames,
       })),
     };
   }
 
-  const replay = edited.responseReplay;
+  const replay = scenario.responseReplay;
   const target = result.targetGame;
   if (!replay || !target) throw new UsageError(result.responseUnavailable ?? 'The recorded draft is unavailable.');
   return {
-    actions: target.actions.map(({ slot, metaSide, teamName, kind, champion, player }) => ({
-      slot, metaSide: target.sideCheck === 'agree' ? metaSide : undefined, teamName, kind, champion, player,
+    actions: target.actions.map(({ slot, metaSide, teamName, kind, champion, player, source }) => ({
+      slot, metaSide: target.sideCheck === 'agree' ? metaSide : undefined, teamName, kind, champion, player, source,
     })),
+    draftNotes: draftRecoveryNotes(target),
     actionsChecked: replay.validActions.length,
     firstConflictSlot: replay.conflict?.action.slot,
     freedBanSlots: replay.freedBans.map((action) => action.slot),
-    plans: edited.response,
-    repairs: edited.repairs.flatMap(({ response }) => response ? [response] : []),
+    plans: scenario.response,
+    repairs: scenario.repairs.flatMap(({ response }) => response ? [response] : []),
     reference,
   };
 }

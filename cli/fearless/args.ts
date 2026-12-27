@@ -50,7 +50,7 @@ export function parseEdit(text: string): PickEdit {
   return { gameNumber: Number(m[1]), slot: Number(m[2]), champion: m[3].trim() };
 }
 
-/** `A;Front-line engage;Vulcan/support/Alistar,Thanatos/top/Gnar` */
+/** `A;Front-line engage;Halyard/support/Alistar,Tidewall/top/Gnar` */
 export function parsePlan(text: string): Plan {
   const parts = text.split(';');
   if (parts.length !== 3) throw new UsageError(`--plan must look like "A;Label;Player/role/Champion,Player/role/Champion" (got "${text}")`);
