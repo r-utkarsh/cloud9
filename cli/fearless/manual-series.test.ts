@@ -3,8 +3,10 @@ import { describe, it } from 'node:test';
 import { buildCatalog } from './champions.ts';
 import { emptyManualGame, manualDrafts, manualWorkspace, type ManualGame, type ManualSeries } from './manual-series.ts';
 import { FOXES, history, OWLS } from './test-fixtures.ts';
-import { compareFromInput, ledgerFromInput, readComparison, setupFromInput } from './workspace-core.ts';
-import type { BlindComparison, TeamContext } from './workspace-types.ts';
+import { compareFromInput, ledgerFromInput, readComparison, readPlanRequest, setupFromInput } from './workspace-core.ts';
+import type { PlanComparison, TeamContext } from './workspace-types.ts';
+import { teamContextFromHistory } from './team-history.ts';
+import type { GameMeta, RosterRow } from './types.ts';
 
 const names = ["Kai'Sa", 'Ahri', 'Azir', 'Vi', 'Sejuani', 'Rell', 'Nautilus', 'Jinx', 'Varus', 'Gnar', 'Rumble', 'Orianna', 'Taliyah', 'Xayah', 'Rakan', 'Corki', 'Ziggs', 'Poppy', 'Renekton', 'Lee Sin', 'Maokai', 'Ezreal'];
 const catalog = buildCatalog(names.map((name) => ({ name })), { source: 'test list', patch: '16.23.1', kind: 'patch-list' });
@@ -22,6 +24,25 @@ const g1 = game(OWLS.id,
   { bans: ['Rell'], picks: [['Kade', 'Ahri'], ['Lux', 'Jinx']] });
 
 describe('typed-in series', () => {
+  it('excludes a game starting exactly at the UTC history cutoff', () => {
+    const prior: GameMeta = {
+      seriesId: 'previous', gameId: 'prior', gameNumber: 1, patch: '16.22',
+      startedAt: '2026-11-28T23:59:59.000Z', finished: true, sessionValid: true,
+      session: 1, winnerTeamId: OWLS.id, teams,
+    };
+    const midnight = { ...prior, seriesId: 'later', gameId: 'midnight', patch: '16.23', startedAt: '2026-11-29T00:00:00.000Z' };
+    const player: RosterRow = {
+      seriesId: prior.seriesId, gameId: prior.gameId, gameNumber: 1, teamId: OWLS.id, teamName: OWLS.name,
+      playerId: 'wren', playerName: 'Wren', champion: 'Gnar', session: 1,
+    };
+    const source = { games: [prior, midnight], rosters: [player, {
+      ...player, seriesId: midnight.seriesId, gameId: midnight.gameId, playerId: 'tor', playerName: 'Tor',
+    }] };
+    const context = teamContextFromHistory(source, OWLS.id, '2026-11-29T00:00:00Z');
+    assert.equal(context.patch, '16.22');
+    assert.deepEqual(context.players.map(({ player: name, games }) => [name, games]), [['Wren', 1]]);
+  });
+
   it('places each team\'s bans and picks in the standard draft slots and normalizes names', () => {
     const { games, issues } = manualDrafts({ teams, bestOf: 5, games: [g1] }, { catalog, patch: '16.23' });
     assert.deepEqual(issues, []);
@@ -54,6 +75,30 @@ describe('typed-in series', () => {
     assert.equal(games[1].actions.filter((a) => a.champion === 'Varus').length, 1);
   });
 
+  it('checks Game 1 plans without a pick edit and keeps the selected best-of limit', () => {
+    const players = [history('Wren', OWLS.id, 40, { "Kai'Sa": 9 }), history('Tor', OWLS.id, 38, { Gnar: 8 })];
+    const contexts: TeamContext[] = [
+      { team: OWLS, cutoff: '2026-11-29T00:00:00Z', patch: '16.23', players },
+      { team: FOXES, cutoff: '2026-11-29T00:00:00Z', patch: '16.23', players: [] },
+    ];
+    const series: ManualSeries = { teams, bestOf: 3, games: [] };
+    const { input, issues } = manualWorkspace(series, contexts, catalog, OWLS.id);
+    assert.deepEqual(issues, []);
+    const plans = [{ player: 'Wren', role: 'Bot', champion: 'kaisa' }, { player: 'Tor', role: 'Top', champion: 'Gnar' }];
+    const request = readPlanRequest({ seriesId: 'manual', session: 1, teamId: OWLS.id, targetGame: 1,
+      plans: [{ label: 'Comfort', slots: plans }, { label: 'Alternative', slots: plans }] }, 1);
+    const result = compareFromInput(request, input);
+    assert.ok('ledger' in result);
+    assert.equal(result.edit, undefined);
+    assert.equal(result.ledger.patch, '16.23');
+    assert.equal(result.ledger.gamesAfterTarget, 2);
+    assert.ok(result.plans.every(({ before }) => before.available));
+    assert.equal(result.plans[0].before.slots[0].slot.champion, "Kai'Sa");
+
+    const blank = emptyManualGame(teams, OWLS.id);
+    assert.match(manualWorkspace({ ...series, games: [blank] }, contexts, catalog, OWLS.id).issues[0].message, /at least one pick/);
+  });
+
   it('feeds the ledger and the plan comparison for the next game', () => {
     const contexts: TeamContext[] = [
       { team: OWLS, cutoff: '2026-11-29T00:00:00Z', patch: '16.23', players: [history('Wren', OWLS.id, 40, { "Kai'Sa": 9, Xayah: 7, Ezreal: 3 }), history('Tor', OWLS.id, 38, { Gnar: 8, Rumble: 6, Poppy: 2 })] },
@@ -82,8 +127,8 @@ describe('typed-in series', () => {
         { label: 'Lane swap', slots: [{ player: 'Wren', role: 'Bot', champion: 'Ezreal' }, { player: 'Tor', role: 'Top', champion: 'Poppy' }] },
       ],
     });
-    const result = compareFromInput(request, input) as BlindComparison;
+    const result = compareFromInput(request, input) as PlanComparison;
     assert.deepEqual(result.plans.map((p) => [p.originalAvailable, p.before.available]), [[false, true], [true, false]]);
-    assert.deepEqual(result.edit.freed, ["Kai'Sa"]);
+    assert.deepEqual(result.edit?.freed, ["Kai'Sa"]);
   });
 });

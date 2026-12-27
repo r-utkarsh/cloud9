@@ -1,7 +1,9 @@
 import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
-import { buildLedger, pickKind } from './ledger.ts';
+import { buildPlayerHistories } from './history.ts';
+import { buildLedger, HIGH_SHARE, pickKind } from './ledger.ts';
 import { draft, FOXES, gameSpec, history, OWLS } from './test-fixtures.ts';
+import type { GameMeta, RosterRow } from './types.ts';
 
 // Invented two-game series before Game 3. Owls are blue in G1, red in G2.
 // G1 picks: Owls Gale (7, Wren), Juniper, Kestrel, Rune, Sable; Foxes Hollow, Iris, Lumen, Quill, Thistle.
@@ -60,6 +62,37 @@ describe('series ledger', () => {
     assert.ok(ledger.banPressure.slice(1).every((b) => !b.repeated));
   });
 
+  it('uses original slots to classify bans in a partial draft', () => {
+    const secondPhaseBan = games[0].actions.find((action) => action.kind === 'ban' && action.slot === 13)!;
+    const partial = buildLedger({ ...input, games: [{ ...games[0], actions: [secondPhaseBan] }] });
+    assert.deepEqual(partial.banPressure.map((ban) => ban.firstPhaseGames), [[]]);
+    assert.deepEqual(partial.board[0].teams.flatMap(({ bans }) => bans).map(({ slot, phase }) => [slot, phase]), [[13, 2]]);
+  });
+
+  it('uses patch-specific pre-series history while keeping the same lockouts', () => {
+    const player = { playerId: 'wren', player: 'Wren', teamId: OWLS.id };
+    const metadata: GameMeta[] = ['99.1', '99.1', '99.2', '99.2', '99.1', '99.2'].map((patch, index) => ({
+      gameId: String(index), gameNumber: 1, seriesId: String(index), session: 1, patch,
+      startedAt: `2026-01-0${index + 1}T00:00:00Z`, finished: true, sessionValid: index !== 4, winnerTeamId: OWLS.id, teams: [OWLS, FOXES],
+    }));
+    const rows: RosterRow[] = metadata.map(({ gameId, seriesId, gameNumber, session }, index) => ({
+      gameId, seriesId, gameNumber, session, teamId: OWLS.id, teamName: OWLS.name,
+      playerId: player.playerId, playerName: player.player, champion: index < 2 ? 'Gale' : 'Vale',
+    }));
+    const histories = buildPlayerHistories([...rows, rows[0]], metadata, { before: '2026-01-06T00:00:00Z', players: [player] });
+    const candidate = { ...input, planHistories: [...histories.values()] };
+    const all = buildLedger(candidate);
+    const scoped = buildLedger(candidate, { historyPatch: '99.1' });
+    const pool = scoped.pools[0].players[0];
+    assert.equal(all.pools[0].players[0].games, 4);
+    assert.equal(pool.games, 2);
+    assert.deepEqual(pool.comfort.map(({ champion, count, lastPlayedAt, lockedBy }) => [champion, count, lastPlayedAt, lockedBy?.slot]), [
+      ['Gale', 2, '2026-01-02T00:00:00Z', 7],
+    ]);
+    assert.deepEqual(scoped.locked, all.locked);
+    assert.equal(scoped.pools[1].players[0].games, 0);
+  });
+
   it('ranks bans by the share of the opponent\'s remaining comfort they remove', () => {
     assert.deepEqual(ledger.banTargets.slice(0, 3).map((b) => b.champion), ['Quartz', 'Hazel', 'Brine']);
     const hazel = ledger.banTargets[1];
@@ -69,6 +102,44 @@ describe('series ledger', () => {
     const aster = ledger.banTargets.find((b) => b.champion === 'Aster')!;
     assert.deepEqual(aster.bannedEarlier, [{ gameNumber: 1, teamName: OWLS.name }, { gameNumber: 2, teamName: OWLS.name }]);
     assert.deepEqual(ledger.exposure.slice(0, 3).map((b) => b.champion), ['Vale', 'Zinc', 'Quartz']);
+  });
+
+  it('ties equal combined shares exactly and applies the stated tie-breaks', () => {
+    // 4/85 + 7/85 equals 11/85, but the floating-point sum is 3e-17 smaller.
+    const wren = [history('Wren', OWLS.id, 30, {})];
+    const rivals = [
+      history('Solo', FOXES.id, 85, { Xaxis: 11 }),
+      history('Pair', FOXES.id, 85, { Yarrow: 4 }),
+      history('Duo', FOXES.id, 85, { Yarrow: 7 }),
+    ];
+    const tied = buildLedger({ games: [], targetGame: 1, planTeam: OWLS, opponent: FOXES, planHistories: wren, opponentHistories: rivals });
+    assert.deepEqual(tied.banTargets.map((b) => b.champion), ['Yarrow', 'Xaxis'], 'equal impact: more affected players first');
+    assert.equal(tied.banTargets[0].impact, tied.banTargets[1].impact, 'equal fractions report the same number');
+    const mirrored = buildLedger({ games: [], targetGame: 1, planTeam: FOXES, opponent: OWLS, planHistories: rivals, opponentHistories: wren });
+    assert.deepEqual(mirrored.exposure.map((b) => b.champion), ['Yarrow', 'Xaxis'], 'exposure uses the same rule');
+
+    const names = buildLedger({ games: [], targetGame: 1, planTeam: OWLS, opponent: FOXES, planHistories: wren, opponentHistories: [
+      history('A', FOXES.id, 85, { Bravo: 11 }), history('B', FOXES.id, 85, { Alpha: 4 }),
+      history('C', FOXES.id, 85, { Alpha: 7 }), history('D', FOXES.id, 85, { Charlie: 11 }),
+    ] });
+    assert.deepEqual(names.banTargets.map((b) => b.champion), ['Alpha', 'Bravo', 'Charlie'], 'more affected players, then name');
+    assert.deepEqual(names.pickValues.map((p) => p.champion), ['Alpha', 'Bravo', 'Charlie'], 'equal pick values fall back to name order');
+    assert.equal(new Set(names.pickValues.map((p) => p.denial)).size, 1);
+  });
+
+  it('labels an exact 15% combined share as high use', () => {
+    const wren = [history('Wren', OWLS.id, 30, {})];
+    const edge = buildLedger({ games: [], targetGame: 1, planTeam: OWLS, opponent: FOXES, planHistories: wren, opponentHistories: [
+      history('One', FOXES.id, 40, { Edge: 3 }), history('Two', FOXES.id, 40, { Edge: 3 }),
+      history('Three', FOXES.id, 20, { Under: 2, Below: 2 }), history('Four', FOXES.id, 40, { Under: 2, Below: 1 }),
+    ] });
+    const kind = Object.fromEntries(edge.pickValues.map((p) => [p.champion, p.kind]));
+    assert.equal(kind.Edge, 'deny', '3/40 + 3/40');
+    assert.equal(kind.Under, 'deny', '2/20 + 2/40');
+    assert.equal(kind.Below, 'neutral', '2/20 + 1/40 = 12.5%');
+    assert.equal(pickKind({ num: 3n, den: 20n }, { num: 0n, den: 1n }), 'save', 'exactly 15% counts');
+    assert.equal(pickKind({ num: 149n, den: 1000n }, { num: 3n, den: 20n }), 'deny', '14.9% does not');
+    assert.equal(HIGH_SHARE, 0.15);
   });
 
   it('weighs pick cost against denial value', () => {
@@ -82,7 +153,7 @@ describe('series ledger', () => {
     const quartz = ledger.pickValues.find((p) => p.champion === 'Quartz')!;
     assert.deepEqual(quartz.owner, { player: 'Tor', role: undefined, count: 4, games: 20 });
     assert.deepEqual(quartz.rival, { player: 'Lux', role: undefined, count: 2, games: 8 });
-    assert.equal(pickKind(0.05, 0.05), 'neutral');
+    assert.equal(pickKind({ num: 1n, den: 20n }, { num: 1n, den: 20n }), 'neutral');
   });
 
   it('orders players by coach-set role and knows when nothing carries forward', () => {
