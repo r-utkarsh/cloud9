@@ -1,5 +1,7 @@
 import { compareFromInput, readComparison, readSelection, setupFromInput } from '../cli/fearless/workspace-core.ts'
 import { reviveInput, type SerializedInput } from './workspace-input'
+import type { ArchivedSeries } from '../cli/fearless/types.ts'
+import { scoutLeague, type ScoutQuery } from '../cli/fearless/scouting.ts'
 
 async function read(file: string, signal: AbortSignal) {
   const response = await fetch(import.meta.env.BASE_URL + 'sample/' + file + '.json', {
@@ -14,16 +16,13 @@ async function read(file: string, signal: AbortSignal) {
   return response.json()
 }
 
-function teamId(body: unknown): string {
-  const id = (body as { teamId?: unknown } | undefined)?.teamId
-  if (typeof id !== 'string' || !/^[a-zA-Z0-9-]{1,40}$/.test(id)) throw new Error('Choose a valid team.')
-  return id
-}
-
 /** The public demo has no server: every request is answered from pre-built fictional JSON files. */
 export async function loadFictional(path: string, body: unknown, signal: AbortSignal) {
-  if (path === 'series' || path === 'teams' || path === 'example' || path === 'roles' || path === 'champions') return read(path, signal)
-  if (path === 'team') return read('team_' + teamId(body), signal)
+  if (path === 'scouting') {
+    const sessions: ArchivedSeries[] = await read('draft-study', signal)
+    return scoutLeague(sessions, body as ScoutQuery)
+  }
+  if (['series', 'teams', 'example', 'roles', 'champions', 'team-history'].includes(path)) return read(path, signal)
   const { seriesId, session, teamId: team, targetGame } = readSelection(body)
   const mode = path === 'recorded' ? 'recorded' : 'blind'
   const data: SerializedInput = await read([seriesId, session, team, targetGame, mode].join('_'), signal)

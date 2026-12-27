@@ -5,6 +5,8 @@ interface ChampionPickerProps {
   label: string
   champions: string[]
   value: string
+  required?: boolean
+  error?: string
   onChange: (value: string) => void
 }
 
@@ -12,7 +14,7 @@ function searchKey(text: string) {
   return text.toLowerCase().replace(/[^a-z0-9]/g, '')
 }
 
-export function ChampionPicker({ label, champions, value, onChange }: ChampionPickerProps) {
+export function ChampionPicker({ label, champions, value, required = true, error, onChange }: ChampionPickerProps) {
   const id = useId()
   const listId = id + '-list'
   const field = useRef<HTMLInputElement>(null)
@@ -86,7 +88,9 @@ export function ChampionPicker({ label, champions, value, onChange }: ChampionPi
         aria-activedescendant={open && options[active] ? listId + '-' + active : undefined}
         autoComplete="off"
         spellCheck={false}
-        required
+        required={required}
+        aria-invalid={error ? true : undefined}
+        aria-describedby={error ? id + '-error' : undefined}
         maxLength={100}
         value={value}
         placeholder="Search champions"
@@ -131,5 +135,6 @@ export function ChampionPicker({ label, champions, value, onChange }: ChampionPi
         {!options.length && <p className="champion-menu-empty">Try a different spelling. You can also enter a champion alias.</p>}
       </div>}
     </div>
+    {error && <p className="manual-field-error" id={id + '-error'}>{error}</p>}
   </div>
 }

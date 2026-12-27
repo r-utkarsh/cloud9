@@ -1,5 +1,6 @@
+import { useId } from 'react'
 import { findingText } from './recorded-summary'
-import type { BlindComparison, DraftSetup, RecordedComparison } from '../cli/fearless/workspace-types.ts'
+import type { DraftSetup, PlanComparison, RecordedComparison } from '../cli/fearless/workspace-types.ts'
 import type { DenialEvidence, ResponseEvaluation } from '../cli/fearless/plans.ts'
 
 function planName({ id, label }: { id: string; label: string }) {
@@ -23,7 +24,7 @@ function Evidence({ value, opponent }: { value: DenialEvidence; opponent: string
             G{ban.gameNumber} · Slot {ban.slot} · {ban.teamName}
             <span className={'ban-owner ' + (ban.byOpponent ? 'opponent' : '')}>{ban.byOpponent ? 'Opponent' : 'Own team'}</span>
           </span>
-        )) : 'None in Games 1–2'}</dd>
+        )) : 'None in earlier drafts'}</dd>
       </div>
       <div>
         <dt>{opponent} familiarity</dt>
@@ -46,37 +47,38 @@ function Evidence({ value, opponent }: { value: DenialEvidence; opponent: string
   )
 }
 
-export function BlindView({ data, setup, target }: { data: BlindComparison; setup: DraftSetup; target: number }) {
-  const { locks, freed } = data.edit
+export function BlindView({ data, setup, target, manual = false }: { data: PlanComparison; setup: DraftSetup; target: number; manual?: boolean }) {
+  const edit = data.edit
+  const id = useId()
   const blocked = data.plans.filter(({ before }) => !before.available)
   return (
     <>
       <div className="mode-note">
         <span className="mode-marker" aria-hidden="true" />
-        <div><strong>Game {target} is hidden</strong><p>Availability uses earlier-game lockouts. Repair evidence also uses pre-series player history.</p></div>
-        {data.opponentFirstPick && <span className="side-note">{setup.opponent} first pick <small>Game {target} side metadata</small></span>}
+        <div><strong>{manual ? 'Game ' + target + ' preparation' : 'Game ' + target + ' is hidden'}</strong><p>Availability uses earlier-game lockouts. Repair evidence also uses pre-series player history.</p></div>
+        {data.targetSides && <span className="side-note">{data.targetSides.blue} blue side <small>Game {target} map side from metadata. Draft order is not inferred.</small></span>}
       </div>
 
-      <div className="analysis-grid">
-        <section className="panel lockout" aria-labelledby="lockout-title">
+      {(edit || blocked.length > 0) && <div className={edit ? 'analysis-grid' : undefined}>
+        {edit && <section className="panel lockout" aria-labelledby={id + '-lockout'}>
           <header className="panel-head"><p className="eyebrow">Lockout source</p><Badge label="Locked" tone="red" /></header>
-          <h2 id="lockout-title">{locks.map((lock) => lock.champion).join(', ')}</h2>
-          {locks.map((lock) => (
+          <h2 id={id + '-lockout'}>{edit.locks.map((lock) => lock.champion).join(', ')}</h2>
+          {edit.locks.map((lock) => (
             <p key={lock.champion} className="lock-source">Game {lock.gameNumber} · Slot {lock.slot} · {lock.teamName}</p>
           ))}
           <dl className="lock-facts">
-            {locks.map((lock) => (
-              <div key={lock.champion}><dt>Edited pick</dt><dd>{lock.player ? lock.player + ' · ' : ''}{data.edit.originalChampion} → {lock.champion}</dd></div>
+            {edit.locks.map((lock) => (
+              <div key={lock.champion}><dt>Edited pick</dt><dd>{lock.player ? lock.player + ' · ' : ''}{edit.originalChampion} → {lock.champion}</dd></div>
             ))}
             {blocked.length > 0 && <div><dt>Blocked plans</dt><dd>{blocked.map(({ before }) => planName(before.plan)).join(', ')}</dd></div>}
-            {freed.length > 0 && <div><dt>Freed by edit</dt><dd className="freed">{freed.join(', ')}</dd></div>}
+            {edit.freed.length > 0 && <div><dt>Freed by edit</dt><dd className="freed">{edit.freed.join(', ')}</dd></div>}
           </dl>
           <p className="lock-foot">Under hard Fearless, a champion picked in a completed game is locked for both teams.</p>
-        </section>
+        </section>}
 
-        <section className="panel repairs" aria-labelledby="repairs-title">
+        <section className="panel repairs" aria-labelledby={id + '-repairs'}>
           <header className="panel-head">
-            <div><h2 id="repairs-title">Repair options</h2><p>Single-champion replacements based on prior player history.</p></div>
+            <div><h2 id={id + '-repairs'}>Repair options</h2><p>Single-champion replacements based on prior player history.</p></div>
           </header>
           {data.repairs.length === 0 && <p className="panel-foot">{blocked.length ? 'No available single-slot replacements were found in prior player history.' : 'All plans remain available after the edit.'}</p>}
           {data.repairs.map(({ before, evidence, freedByEdit, priorCount, priorGames, player, planId }) => (
@@ -94,10 +96,10 @@ export function BlindView({ data, setup, target }: { data: BlindComparison; setu
           ))}
           <p className="panel-foot">Earlier bans are warning signs. Prior counts describe familiarity across the available history.</p>
         </section>
-      </div>
+      </div>}
 
-      <section className="plans" aria-labelledby="plans-title">
-        <h2 id="plans-title">Original plans</h2>
+      <section className="plans" aria-labelledby={id + '-plans'}>
+        <h2 id={id + '-plans'}>{edit ? 'Original plans' : 'Draft plans'}</h2>
         <div className="plan-grid">
           {data.plans.map(({ before, originalAvailable, evidence }) => (
             <article className="panel plan" key={before.plan.id}>
@@ -111,7 +113,7 @@ export function BlindView({ data, setup, target }: { data: BlindComparison; setu
                   </li>
                 ))}
               </ul>
-              <p>Original draft: {originalAvailable ? 'available' : 'blocked'} · After edit: {before.available ? 'available' : 'blocked'}</p>
+              {edit && <p>Original draft: {originalAvailable ? 'available' : 'blocked'} · After edit: {before.available ? 'available' : 'blocked'}</p>}
               {before.slots.flatMap(({ lockedBy }) => lockedBy ? [
                 <p key={lockedBy.champion} className="blocked-detail">{lockedBy.champion} locked by {lockedBy.teamName} · G{lockedBy.gameNumber} slot {lockedBy.slot}{lockedBy.edited ? ' · Edited pick' : ''}</p>
               ] : [])}
@@ -136,10 +138,11 @@ const verdicts = {
 } as const
 
 function DraftTeams({ data }: { data: RecordedComparison }) {
+  const firstPickTeam = data.actions.find(({ kind }) => kind === 'pick')?.teamName
   const teams = [...new Set(data.actions.map(({ teamName }) => teamName))]
     .map((name) => {
       const actions = data.actions.filter(({ teamName }) => teamName === name)
-      return { name, actions, side: actions[0].metaSide }
+      return { name, actions, side: actions[0].metaSide, first: name === firstPickTeam }
     })
     .sort((a, b) => Number(b.side === 'blue') - Number(a.side === 'blue'))
   const decisiveBans = new Set([...data.repairs, ...data.plans]
@@ -149,19 +152,20 @@ function DraftTeams({ data }: { data: RecordedComparison }) {
   const isReference = (slot: number) => data.firstConflictSlot !== undefined && slot >= data.firstConflictSlot
   const freedBans = new Set(data.freedBanSlots)
 
-  return teams.map(({ name, actions, side }) => (
+  return teams.map(({ name, actions, side, first }) => (
     <section className="draft-team" key={name} aria-label={name}>
       <header>
         <h3>{side && <span className={'team-dot ' + side} aria-hidden="true" />}{name}</h3>
-        <span className="draft-side">{side === 'blue' ? 'Blue side' : side === 'red' ? 'Red side' : 'Side unconfirmed'}</span>
+        <span className="draft-side">{side === 'blue' ? 'Blue side' : side === 'red' ? 'Red side' : 'Side unconfirmed'} · {first ? 'Drafted first' : 'Drafted second'}</span>
       </header>
       <h4>Bans</h4>
       <ul className="draft-bans">
-        {actions.filter(({ kind }) => kind === 'ban').map(({ slot, champion }) => (
+        {actions.filter(({ kind }) => kind === 'ban').map(({ slot, champion, source }) => (
           <li key={slot} className={isReference(slot) || freedBans.has(slot) ? 'reference-row' : decisiveBans.has(slot) ? 'decisive-ban' : undefined}>
             <span className="draft-slot">{slot}</span>{champion}
             {isReference(slot) && <span className="draft-reference">Reference only</span>}
             {freedBans.has(slot) && <span className="draft-reference">Freed ban</span>}
+            {source && <span className="draft-reference">{source === 'grid-start-snapshot' ? 'GRID snapshot' : 'Independent record'}</span>}
           </li>
         ))}
       </ul>
@@ -178,7 +182,7 @@ function DraftTeams({ data }: { data: RecordedComparison }) {
   ))
 }
 
-function ResponseRows({ results, original, plans }: { results: ResponseEvaluation[]; original?: boolean; plans: BlindComparison['plans'] }) {
+function ResponseRows({ results, original, plans }: { results: ResponseEvaluation[]; original?: boolean; plans: PlanComparison['plans'] }) {
   return results.map(({ plan, verdict, findings, assignment }) => {
     const played = verdict === 'not-denied' && findings.every(({ outcome }) => outcome === 'secured')
     const tone = verdict === 'not-denied' ? 'teal' : verdict === 'undetermined' ? 'muted' : 'red'
@@ -205,14 +209,14 @@ function ResponseRows({ results, original, plans }: { results: ResponseEvaluatio
   })
 }
 
-export function RecordedView({ data, blind, target, team }: { data: RecordedComparison; blind: BlindComparison; target: number; team: string }) {
+export function RecordedView({ data, blind, target, team }: { data: RecordedComparison; blind: PlanComparison; target: number; team: string }) {
   return (
     <>
       <div className="mode-note reveal-note">
         <span className="mode-marker" aria-hidden="true" />
         <div>
           <strong>Recorded Game {target} revealed</strong>
-          <p>The historical picks and bans are replayed in order under the edited earlier-game lockouts.</p>
+          <p>The historical picks and bans are replayed in order under {blind.edit ? 'the edited' : 'the original'} earlier-game lockouts.</p>
         </div>
         <span className="side-note">{data.actionsChecked}/{data.actions.length} legal actions
           {data.freedBanSlots.length > 0 && <small>{data.freedBanSlots.length} {data.freedBanSlots.length === 1 ? 'ban' : 'bans'} set aside</small>}
@@ -233,6 +237,7 @@ export function RecordedView({ data, blind, target, team }: { data: RecordedComp
         <section className="panel draft" aria-labelledby="draft-title">
           <h2 id="draft-title">Recorded Game {target}</h2>
           <p className="draft-intro">Slot numbers show the order the draft was played in.</p>
+          {data.draftNotes?.map((note) => <p className="draft-intro" key={note}>{note}</p>)}
           <DraftTeams data={data} />
         </section>
       </div>

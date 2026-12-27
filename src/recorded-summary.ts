@@ -1,7 +1,7 @@
-import type { BlindComparison, RecordedComparison } from '../cli/fearless/workspace-types.ts'
+import type { PlanComparison, RecordedComparison } from '../cli/fearless/workspace-types.ts'
 import type { ResponseFinding } from '../cli/fearless/plans.ts'
 
-export function findingText({ slot, action, outcome }: ResponseFinding) {
+export function findingText({ slot, action, outcome, unrecordedBan }: ResponseFinding) {
   const at = action ? ' · Slot ' + action.slot : ''
   switch (outcome) {
     case 'secured': return slot.champion + ' picked by ' + action?.player + at
@@ -11,11 +11,13 @@ export function findingText({ slot, action, outcome }: ResponseFinding) {
     case 'picked-by-plan-team-other-player': return slot.champion + ' assigned to ' + action?.player + ' instead of ' + slot.player + at
     case 'picked-by-plan-team-player-unknown': return slot.champion + ' picked by ' + action?.teamName + ' · Player unknown' + at
     case 'untouched': return slot.champion + ' untouched'
-    case 'undetermined': return slot.champion + ' undetermined in the legal prefix'
+    case 'undetermined': return unrecordedBan
+      ? slot.champion + ' undetermined because a ban slot is unverified'
+      : slot.champion + ' undetermined in the legal prefix'
   }
 }
 
-export function recordedSummary(data: RecordedComparison, blind: BlindComparison) {
+export function recordedSummary(data: RecordedComparison, blind: PlanComparison) {
   const survivors = data.repairs.filter(({ verdict }) => verdict === 'not-denied')
   const denied = data.repairs.filter(({ verdict }) => verdict === 'denied')
   const denial = [...denied, ...data.plans.filter(({ verdict }) => verdict === 'denied')]
@@ -40,8 +42,10 @@ export function recordedSummary(data: RecordedComparison, blind: BlindComparison
   const blocker = blocked.length === 1 ? `Plan ${blocked[0].plan.id} was blocked before the draft began.` : ''
   const detail = [
     data.firstConflictSlot ? `The replay hit a conflict at slot ${data.firstConflictSlot}. Later actions are reference only.` : '',
+    [...data.plans, ...data.repairs].some(({ findings }) => findings.some(({ unrecordedBan }) => unrecordedBan))
+      ? 'An unverified ban slot leaves some outcomes undetermined.' : '',
     denial ? findingText(denial) + '.' : '',
     blocker,
   ].filter(Boolean).join(' ')
-  return { title, detail: detail || 'The recorded picks and bans were checked against the edited lockouts.' }
+  return { title, detail: detail || `The recorded picks and bans were checked against the ${blind.edit ? 'edited' : 'original'} lockouts.` }
 }
