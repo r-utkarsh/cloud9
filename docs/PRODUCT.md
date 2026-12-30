@@ -1,37 +1,23 @@
-# Fearless Draft Lab product brief
+# What you can do in Fearless Draft Lab
 
-## The coaching decision
+Between games of a hard-Fearless series, you need to see which comfort picks are still open, what a ban costs each team, and which plans are worth rehearsing. The workspace takes you from those questions to a short prep sheet you can print.
 
-Between games of a hard-Fearless series, a coach needs to answer three questions quickly. Which comfort picks are still open for both teams? What does a possible ban take away from each side? Which plans can we rehearse for the next game? The work should end with a short, printable prep sheet that shows the coach’s choices and their evidence.
+1. **Set up the series.** Open a recorded series or start an upcoming best-of-three or best-of-five with a history cutoff. Assign player roles and enter the earlier picks and bans in draft order. If you make a mistake in upcoming-series entry, the last valid prep stays visible while you fix it.
+2. **Check both teams’ pools.** Open a player’s row to see available and locked champions, the number of earlier games, the latest play date, and where a lock came from. Filter by role or narrow the history to a patch.
+3. **Look at the opponent’s later drafts.** Compare their first two games with Game 3 onward using the same league rules for inclusion. You can see comfort picks and new picks by phase, the sample sizes, and why specific games were left out.
+4. **Put together a ban shortlist.** Start with earlier opponent bans and ranked candidates. Try up to five bans and check which options they remove from both sides and which of your plans they would block. Add a short note for how you want to respond to a possible opening.
+5. **Compare your plans.** Use the original draft or swap one earlier pick. Earlier picks decide the series lockouts. Your ban shortlist applies to the target game. In recorded mode, you choose when to reveal that game.
+6. **Print the decision.** Take the chosen scenario, history scope, shortlist, plan status, response note, and evidence counts into a prep sheet.
 
-## The finished workflow
+## What I check in the browser
 
-1. **Set up the series.** Open recorded history or start an upcoming best-of-three or best-of-five with a history cutoff. Assign player roles once. For an upcoming match, enter earlier picks and bans in draft order. Keep the last valid preparation visible while entries are being corrected.
-2. **Review both pools.** See open and locked options by player. Narrow the display by role and filter prior usage to a patch when it matters. Keep the actual game patch, sample size, recent play date, and source of each lock visible.
-3. **Scout the opponent.** Compare Games 1–2 with Game 3+ under the same league cohort rules. Show comfort and new picks by draft phase. Keep counts, excluded games, and the reason for each exclusion accessible.
-4. **Make a ban plan.** Start from observed ban pressure and ranked candidates. Choose up to five bans for the target game. Show what the shortlist removes from both teams and which compared plans it would block. Record a short response to the opponent’s possible opening.
-5. **Check the scenario.** Compare plans against the original earlier drafts or the result of a legal pick swap. The target-game shortlist applies to the current game. Earlier picks still determine the series lockouts. For a recorded series, reveal its target draft only on request.
-6. **Print the decision.** Carry the chosen shortlist, scenario, history scope, plan availability, and useful source counts into a one-page prep sheet.
+- Change the history patch and check that the sample counts and comfort options update. The earlier picks keep their lockouts.
+- Pick a role and check that the pool shows only those players. A role with no players gets an empty state.
+- Shortlist a ban once. Switch scenarios and check that the app explains when an earlier pick locks an entry and removes it from the active count.
+- Check a ban that affects several players. The impact counts player–champion options, and the prep sheet carries the selected bans and plan effects.
+- Enter only a second-phase ban in a partial draft and check that it keeps its source slot and phase.
+- Choose which team drafts first in upcoming mode. The recorded pre-draft view shows map sides, and the replay shows who actually picked first.
+- Load a series with an earlier draft the app can’t reconstruct. Check that the app clears the old preparation and explains why it can’t continue.
+- Run the fictional Game 4 example, reveal on request, and check that its prep sheet fits on one page.
 
-## Build checklist
-
-| Area | Built |
-|---|---|
-| Series setup and simulator | Recorded selection, upcoming entry, saved roles, legal pick swaps, and earlier drafts with ban slots and phases. |
-| Team pools and tendency reports | Both teams’ pools with role and patch filters, scoped counts, preserved lockouts, and a separate Game 3+ report. |
-| Ban impact | Ranked candidates, earlier ban pressure, a target-game shortlist, impact on both teams, and plan conflicts. |
-| Prep sheet | Selected scenario, history patch, shortlist, plan status, response note, and evidence counts. |
-| Evidence | Earlier draft and action counts, draft warnings, counted and excluded opponent games, and independent reference match counts. |
-
-## Acceptance checks
-
-- A patch change updates the history denominators and comfort candidates. It keeps the earlier games and their lockouts intact.
-- A role selection narrows the visible pool rows and shows a clear empty state when the chosen role is absent.
-- A planned ban can be added once. Already locked champions do not count toward the active shortlist, and a newly locked entry is explained when switching scenarios.
-- One ban can remove a comfort entry from several players. The impact counts distinct player–champion options, and the prep sheet shows the selected bans and plan effects.
-- Partial earlier drafts preserve source slots, including second-phase bans entered without first-phase bans.
-- Map side and draft order stay separate. The pre-draft view names the target game's blue side without claiming first pick, and upcoming entry asks which team picks first.
-- An earlier draft that cannot be reconstructed blocks later preparation with a readable reason, and the previous preparation is cleared from view.
-- The fictional Game 4 flow still reveals the recorded draft only on request. The prep sheet remains a single page for that case.
-
-The draft response note covers a single branch. A multi-branch editor and first-objective timing are optional extensions. The acceptance evidence describes rules, observed familiarity, and replay outcomes. The held-out recall result and the timed coach study remain separate from those product checks.
+The current response note covers one possible opening. A multi-branch editor and first-objective timing were optional extensions in the plan. The browser checks cover draft rules, observed familiarity, and replay outcomes. The held-out recall test and the timed coach study are separate measures.

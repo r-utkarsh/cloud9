@@ -1,8 +1,10 @@
 
-# Evidence & Rules
+# How I chose Fearless Ledger
 
-### What I checked this session (read-only)
-Evidence labels: **Verified** = confirmed against the source or the full dataset. **Sampled (n)** = local check on a sample. **Inferred** = my reasoning. **Unknown** = not checked or not observable.
+I wrote this plan in December 2026 while I was comparing the three hackathon categories. The estimates, algorithm sketches, and demo ideas below record what I was considering at the time. See the [project README](../../README.md) for the current workflow.
+
+### How to read the evidence
+I marked what I could confirm from a source or the full dataset as **Verified**. **Sampled (n)** gives the size of a local check. **Inferred** is my read of the evidence, and **Unknown** means I couldn’t check it or observe it.
 
 | Claim | Label | Source |
 |---|---|---|
@@ -17,11 +19,11 @@ Evidence labels: **Verified** = confirmed against the source or the full dataset
 | `.gitignore` blocks `*.zst`, `*.jsonl`, `val/`, `lol/`, `meta/`, `.env*` and the 4 notes files. **Gap:** `!.idea/**` re-includes `workspace.xml` (local paths, personal settings). `.air/**` must be reviewed before any public push. | Verified | `.gitignore` L26–45 |
 
 ### Local data checks
-The detailed source audit is stored with the ignored validation records. The relevant implementation findings were to use game-boundary events, handle reversals, and verify side labels against game metadata.
+I kept the detailed audit with my local validation files. For the draft parser, I came away with three rules. Use game boundaries, undo linked reversals, and check side labels against the game metadata.
 
-# Categories & Nine Concepts
+# The three categories and the ideas I tried
 
-### Phase 1 — Category comparison (provisional, then revised)
+### Which category fit the project best?
 | | Cat 1 VALORANT/GC | Cat 2 LoL | Cat 3 Mini Game |
 |---|---|---|---|
 | Strongest unmet need | Turning hours of VOD scrubbing into "what is their default setup and how often" | Game 3–5 Fearless prep: what is **left** in the opponent's pool after G1–G2 | Fast booth fun that also tests a real gamer skill |
@@ -33,7 +35,7 @@ The detailed source audit is stored with the ignored validation records. The rel
 | Provisional rank | 1 (ceiling) | 2 | 3 |
 | **Revised rank** (after red-team) | **2** | **1** (expected outcome) | 3 |
 
-### Phase 2 — Nine candidates
+### The nine ideas I considered
 **A1. Setup Fingerprint** (Cat 1)
 - **Hook:** pick an opponent and a map, and within 15 s the map shows their top 3 recurring Sentinel setups as clusters labelled "Setup A: 14/22 defense rounds".
 - **Decision improved:** where to send the first utility or entry on attack. Baseline: manual VOD tagging.
@@ -103,9 +105,9 @@ The detailed source audit is stored with the ignored validation records. The rel
 - **Hook:** two fans draft from an original hero pool that shrinks each round.
 - **Biggest uncertainty:** game balance, length over 3 min, and IP drift toward Riot content.
 
-# Red Team & Scores
+# What could make each idea fail?
 
-### Red-team (strongest objection per concept)
+### The main concern with each idea
 - **A1 Setup Fingerprint:**
   - *Coach:* cast position isn't where the trip sits. Off-wall trips can be meters off.
   - *Data scientist:* setups cluster by patch, comp and score state, so mixing them misleads.
@@ -124,7 +126,7 @@ The detailed source audit is stored with the ignored validation records. The rel
 - **C2 Rotate!:** strongest of Category 3, but Impact is hard to show credibly, and without real playtests the "learn in 10 s" claim is unverified.
 - **C3 Fearless Duel:** **eliminated.** Balance risk, rounds over 3 min, and IP drift.
 
-### Scores (my assessments, 1–10, assuming each ships at the stated scope)
+### How I scored each idea if I could finish its planned scope
 | Concept | Tech | Design | Impact | Idea | Pres | **Total** | Solo feasibility | Bonus | Evidence confidence |
 |---|---|---|---|---|---|---|---|---|---|
 | **A1 Setup Fingerprint** | 9 | 9 | 8 | 6 | 8 | **40** | 5 | 8 | Med-High — Sampled supplement join |
@@ -163,15 +165,17 @@ The A1–B1 tie on ceiling breaks to **A1** on Tech. So on ceiling A1 edges ahea
   - Fallback: observed cast-position heatmap with uncertainty rings and no landing estimate.
 - **Would raise it to #1:** calibration is trivial, and the B1 Day 1 test fails.
 
-# Blueprint: Fearless Ledger
+# The original Fearless Ledger plan
 
-### 1. Defining workflow
-The coach selects an opponent (e.g., an LTA North rival) and a series format (Bo5), then works through it as follows:
-1. **Pool view:** per-role champion pools from recent games, with n and the last-played patch.
-2. **Series simulator:** G1 and G2 picks are entered or replayed from history. Used champions grey out for *both* teams (Fearless).
-3. **G3+ shift panel:** opponent picks in G3+ vs G1–2, split into "comfort reused" vs "new" and "blind/early vs late slot", each with n and a league baseline.
-4. **Ban impact:** for each candidate ban, the share of the opponent's *remaining* observed comfort it removes. This is not a win-rate effect.
-5. **Prep sheet** export (print/PDF).
+### 1. What I wanted a coach to be able to do
+
+Suppose you pick a rival and set up a best-of-five. I wanted you to be able to work through the series in this order.
+
+1. Check each role’s recent champion pool, including how many games support it and the last patch a champion was played on.
+2. Enter the Game 1 and 2 picks or load them from history. When either team picks a champion, grey it out for both teams in later games.
+3. Compare what the opponent picked in Games 1–2 with Game 3 onward. Separate comfort from new picks and earlier from later slots, and show the sample size and league baseline.
+4. Try a ban and see how much of the opponent’s remaining comfort it removes. That number comes from observed usage.
+5. Print the prep sheet or save it as a PDF.
 
 | Feature | Input | Method | Visible evidence | Failure state |
 |---|---|---|---|---|
@@ -181,12 +185,12 @@ The coach selects an opponent (e.g., an LTA North rival) and a series format (Bo
 | Ban impact | remaining pool | share of observed picks removed | "removes 4/11 remaining picks" | ties shown, no ranking claim |
 | Evidence drawer | game list | link to series id/date | each counted game | excluded games listed with reason |
 
-**Scope tiers:**
+What I planned to build first
 - **Minimum:** pool view, simulator, evidence drawer.
 - **Signature:** G3+ shift and ban impact.
 - **Optional:** prep-sheet PDF, B2-style branch notes, macro context (first-objective timing).
 
-**How each criterion earns points:**
+How this fits the judging criteria
 - Tech: validated ingest plus series-state engine.
 - Design: one coherent screen flow.
 - Impact: answers the judges' literal Fearless question.
@@ -250,7 +254,7 @@ The coach selects an opponent (e.g., an LTA North rival) and a series format (Bo
 
 **Capture as you go:** screenshots of Air proposals and diffs, what you accepted or changed, test output, and timings. Use a short daily log entry. Write-ups to produce: README run steps, Methodology (data filters, n thresholds, "tendency not cause"), and Tooling Explanation.
 
-# Backup & Decision
+# The backup and why I chose Category 2
 
 ### Backup: A1 Setup Fingerprint (if B1 Day 1 test fails)
 - **Pipeline:**
@@ -269,15 +273,13 @@ The coach selects an opponent (e.g., an LTA North rival) and a series format (Bo
 | Day 1 result that triggers a switch | <85% usable G3+ drafts **or** <4 relevant teams with ≥8 series | Calibration fails on 2 of 3 maps → stay on B1 |
 | Effort | 100–130 h | 120–150 h |
 
-**Recommendation:** lock **B1 Fearless Ledger**. My confidence is moderate, mainly because category crowding is a hypothesis, not data. **Which one should I lock?** I won't start implementation until you choose.
-
-**Locked by user:** Category 2 (B1). Validated by the four-hour Fearless test below.
+I chose **B1 Fearless Ledger** in Category 2 after the four-hour check below. I felt reasonably confident in the draft data. I had less certainty about how crowded either category would be, so I kept the backup in the plan.
 
 # Fearless Plan-Survival Validation
 
 The original local case checked that one valid earlier pick swap could change a plan’s availability. It also showed why a pre-draft result needs to stay separate from the recorded game and why bans, opponent familiarity, and player assignment all need explicit evidence. The original case records are stored with the ignored validation files. The fictional Game 4 example now demonstrates the workflow publicly.
 
-# Delivery Steps
+# How I broke down the build
 
 ### * Step 1: Day 1 viability gate and validated LoL draft ingest
 Running the full ingest proves or disproves the sample-depth assumption, and it outputs a validated local draft model.

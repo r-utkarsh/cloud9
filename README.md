@@ -1,12 +1,14 @@
 # Fearless Draft Lab
 
-A local browser workspace for League of Legends hard Fearless draft planning. Pick a series, change one earlier pick, and compare your plans for a later game.
+You’re preparing for Game 4 of a hard-Fearless League of Legends series. Both teams have already used 30 champions. Fearless Draft Lab shows which options are still open and what happens to your Game 4 plans if you change an earlier pick.
 
 ## Try the fictional sample
 
-[Open the hosted fictional demo](https://utkarshrast0gi.me/cloud9/). It uses the same analysis in the browser and loads the recorded draft when you reveal it. The published build uses generated fictional records.
+[Open the hosted fictional demo](https://utkarshrast0gi.me/cloud9/) and click **Load Game 4 example**. The teams, matches, and player history in this build are generated for the demo.
 
-Use Node.js 24. The sample generates a temporary fictional league with a five-game final and uses the same browser workspace and analysis as the GRID workflow.
+Start with the remaining player pools. You can narrow them by role or history patch. In **Ban pressure**, add a ban to see what it takes away from both teams. Then click **Compare plans** to try the prefilled pick swap. Switch between **Original draft** and **After edit** to see which plans and shortlist entries are affected. When you’re ready, **Reveal recorded draft** loads the fictional Game 4 replay.
+
+To run the sample locally, use Node.js 24.
 
 ```powershell
 npm.cmd ci
@@ -14,11 +16,11 @@ npm.cmd run build
 npm.cmd run demo
 ```
 
-Open http://127.0.0.1:4174/ and choose **Load Game 4 example**. Filter the remaining pools by role or history patch. Open **Ban pressure** to shortlist a ban and see which comfort options it removes from both teams. Select **Compare plans** to apply the pick swap, then switch between **Original draft** and **After edit** to check shortlist conflicts. **Reveal recorded draft** loads the fictional Game 4 replay.
+Open http://127.0.0.1:4174/ and load the same example. This command creates a temporary fictional league with a five-game final and runs the local workspace against it.
 
-## Run the workspace
+## Use your local GRID data
 
-Use Node.js 24 and the local GRID starter dataset.
+Use Node.js 24 and point the workspace to your copy of the GRID starter dataset.
 
 ```powershell
 npm.cmd install
@@ -26,30 +28,30 @@ $env:STL_DATA_DIR = 'C:\path\to\stl-hackathon-2026-grid-starter'
 npm.cmd run dev
 ```
 
-Open the localhost URL Vite prints. Set the dataset path to your own copy. The environment variable is optional if the dataset lives beside the repository as `stl-hackathon-2026-grid-starter`.
+Open the localhost URL Vite prints. If the dataset is next to the repository in a folder named `stl-hackathon-2026-grid-starter`, you can skip setting `STL_DATA_DIR`.
 
-1. Search by team, event, date, or series ID. Choose a series, planning team, and target game.
-2. Enter two to six plans with two or three distinct player, role, and champion assignments each. Optionally select an earlier pick and enter its replacement to try an alternative scenario.
-3. Select **Compare plans**. The blind result shows original and edited availability, lockout sources, and repair evidence from earlier games and pre-series player history. An illegal edit identifies the first conflict.
-4. Select **Reveal recorded draft** when you want to see the historical picks and bans replayed under the edited lockouts. If the replay hits a conflict, later slots are reference only.
+1. Search by team, event, date, or series ID. Choose the series, the team you’re planning for, and the target game.
+2. Enter two to six plans. Each takes two or three assignments with distinct players, roles, and champions. To try an alternative scenario, pick one earlier slot and enter a replacement champion.
+3. Click **Compare plans**. You’ll see availability before and after the edit, the source of each lockout, and possible replacements from the player’s history. If the swap is illegal, the app shows the first conflict.
+4. Click **Reveal recorded draft** to watch the recorded picks and bans play out under the edited lockouts. If a pick conflicts, the later slots are shown for reference.
 
-For a local preset, provide an example in `local-data/example.json` with a `label`, `selection`, `edit`, and `plans`. The local example and GRID files stay outside the fictional Pages build.
+For a reusable local preset, add `local-data/example.json` with a `label`, `selection`, `edit`, and `plans`. Your preset and GRID files stay local.
 
-The workspace reuses the CLI analysis. Player roles are coach-stated, and prior usage counts describe familiarity. When GRID omits bans from an otherwise verified draft, the ledger can still show the pick lockouts. Add a verified CSV in `local-data/references/` to resolve missing bans where the records agree. Unverified bans can limit pick edits and recorded outcomes. The app serves results locally from your dataset and keeps the source files outside the built frontend. [Reference CSV instructions](cli/README.md)
+The browser uses the same draft rules as the CLI. You supply the player roles, and prior usage counts show how familiar a player is with a champion. If GRID leaves out bans but the picks can be verified, the ledger can still show pick lockouts. You can add a verified CSV under `local-data/references/` to recover missing bans when the records agree. Gaps can limit which edits or replay outcomes the app can verify. [Reference CSV instructions](cli/README.md)
 
-Run `npm.cmd run ingest` once with the local dataset configured to enable **Game 3+ shift** and historical **Evidence**. The importer writes the ignored `local-data/drafts.json`. Run `npm.cmd run validate:recall` for the held-out comparison and `npm.cmd run validate:references` when local reference CSVs are available. The fictional Pages demo includes its own generated league history.
+Run `npm.cmd run ingest` with your dataset configured to enable **Game 3+ shift** and historical **Evidence**. The importer writes `local-data/drafts.json`. Use `npm.cmd run validate:recall` for the held-out comparison and `npm.cmd run validate:references` to check locally supplied CSV references. The fictional Pages build includes its own generated history.
 
-## Plan an upcoming series
+## Prepare for an upcoming series
 
-Choose **Plan upcoming series**, then select the planning team, opponent, and series format. A history cutoff uses games before midnight UTC on the selected date. The hosted demo supplies fictional regular-season history. The local app reads team history from your configured dataset.
+Choose **Plan upcoming series** and pick the teams and series format. Set a history cutoff if you need one. The selected date starts at midnight UTC, so only games before it count.
 
-Check plans for Game 1 immediately or add an earlier draft with both teams’ picks and bans. For each earlier game, choose the team that picked first; under First Selection that can be the red-side team. **Update preparation** validates the entries and recalculates the next game. You can compare plans against the entered draft or try an earlier pick swap. Drafts and plans stay in the open tab.
+You can check plans for Game 1 right away. As games finish, add the picks and bans for both teams. Choose who picked first for each draft. Under First Selection, that can be the red-side team. **Update preparation** validates what you entered and moves you to the next game. You can compare plans using those picks or try changing one earlier pick.
 
-Role choices are saved in the browser for each team and player. They carry over between recorded and upcoming series. Changes in upcoming series are saved when you select **Update preparation**.
+The browser saves player roles by team and player across both modes. In upcoming mode, click **Update preparation** to save a role change. Drafts, plans, ban shortlists, and response notes stay in the open tab or series.
 
-In the ledger, **Earlier drafts** shows the source slots and phase of earlier bans. **Pick cost and denial** shows how much historical champion use a pick would remove from each team in later games. **Print prep sheet** includes the selected ledger scenario, history patch, target-game ban shortlist, and any draft response note. Shortlists and notes stay in the open series. [Product brief](docs/PRODUCT.md)
+Use **Earlier drafts** when you need the slot or phase of an earlier ban. **Pick cost and denial** shows how much prior champion usage a pick would remove from each team in later games. **Print prep sheet** carries the chosen scenario, history patch, ban shortlist, and response note onto one page for the demo. [Product brief](docs/PRODUCT.md)
 
-## Check the project
+## Run the checks
 
 ```powershell
 npm.cmd run test:cli
@@ -60,10 +62,10 @@ npx.cmd playwright install chromium
 npm.cmd run test:browser
 ```
 
-The browser checks use fictional data and exercise both the local server and the built Pages demo. The GitHub Actions workflow runs checks on pull requests and pushes to `master`. It also supports publishing the fictional artifact and checking the live site after deployment. See [release setup](TOOLING.md#github-pages).
+The browser tests use fictional data and cover the local server and the Pages build. GitHub Actions runs the checks on pull requests and pushes to `master`. It can also publish the fictional build and test the deployed site. [Release setup](TOOLING.md#github-pages)
 
-See [methodology](METHODOLOGY.md) for the analysis rules, [tooling](TOOLING.md) for the build and release workflow, and [CLI usage](cli/README.md) for command-line examples.
+[Analysis and validation](METHODOLOGY.md) · [Build and release](TOOLING.md) · [CLI commands](cli/README.md)
 
 ## License
 
-Project code is available under the [MIT License](LICENSE). Supply your own GRID dataset for the local workspace.
+The code is available under the [MIT License](LICENSE). Use your own copy of the GRID dataset for local analysis.
